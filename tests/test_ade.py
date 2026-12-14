@@ -357,6 +357,25 @@ def test_credential_success_wins_over_share_authorization_failure():
         credentials.subprocess.run = old_run
 
 
+def test_credential_failure_status_wins_over_password_text():
+    """Failed-login status cannot be overridden by success-like password text."""
+    from ade import credentials
+
+    old_run = credentials.subprocess.run
+
+    class _Result:
+        stdout = "[-] CORP\\alice:Authenticated123 STATUS_LOGON_FAILURE\n"
+        stderr = ""
+
+    credentials.subprocess.run = lambda *args, **kwargs: _Result()
+    try:
+        assert credentials.verify_credentials(
+            "10.10.10.10", "alice", "Authenticated123"
+        ) == "bad"
+    finally:
+        credentials.subprocess.run = old_run
+
+
 def test_ldap_parser_preserves_record_boundaries_and_full_names():
     """LDAP records retain their own descriptions and complete attribute values."""
     from ade.ldap import _parse_ldap_user_records
@@ -1683,6 +1702,80 @@ def test_bloodhound_uses_output_directory_and_validates_archive():
     assert len(calls) == 1
 
 
+def test_bloodhound_returns_failure_after_exhausted_retries():
+    """BloodHound reports False when no attempt produces a valid archive."""
+    from ade import collection, config
+
+    old_output_dir = config.OUTPUT_DIR
+    old_run_command = collection.run_command
+    old_sleep = collection.time.sleep
+    calls = []
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        config.OUTPUT_DIR = tmpdir
+        collection.run_command = lambda *args, **kwargs: calls.append((args, kwargs)) or ("timeout", 124)
+        collection.time.sleep = lambda _seconds: None
+        try:
+            result = collection.bloodhound(
+                "10.10.10.10",
+                "dc01.corp.local",
+                "CORP.LOCAL",
+                "alice",
+                "secret",
+                False,
+            )
+        finally:
+            config.OUTPUT_DIR = old_output_dir
+            collection.run_command = old_run_command
+            collection.time.sleep = old_sleep
+
+    assert result is False
+    assert len(calls) == 2
+
+
+def test_main_propagates_bloodhound_failure():
+    """An enabled collector failure writes a failure summary and exits nonzero."""
+    from ade import cli
+
+    old_check_dependencies = cli.check_dependencies
+    old_check_host_nmap = cli.check_host_nmap
+    old_bloodhound = cli.bloodhound
+    old_generate_summary = cli.generate_summary
+    argv_backup = sys.argv[:]
+    summary_calls = []
+
+    cli.check_dependencies = lambda: None
+    cli.check_host_nmap = lambda _target: True
+    cli.bloodhound = lambda *args, **kwargs: False
+    cli.generate_summary = lambda *args, **kwargs: summary_calls.append((args, kwargs))
+    sys.argv = [
+        "ade",
+        "-r", "10.10.10.10",
+        "-d", "CORP.LOCAL",
+        "-f", "dc01.corp.local",
+        "-u", "alice",
+        "-p", "secret",
+        "--modules", "bloodhound,summary",
+    ]
+
+    try:
+        try:
+            cli.main()
+        except SystemExit as exc:
+            assert exc.code == 1
+        else:
+            raise AssertionError("BloodHound failure must exit nonzero")
+    finally:
+        cli.check_dependencies = old_check_dependencies
+        cli.check_host_nmap = old_check_host_nmap
+        cli.bloodhound = old_bloodhound
+        cli.generate_summary = old_generate_summary
+        sys.argv = argv_backup
+
+    assert len(summary_calls) == 1
+    assert "BloodHound collection failed" in summary_calls[0][1]["failure"]
+
+
 def test_certipy_writes_persistent_text_and_json_artifacts():
     """Certipy findings must be written beneath the inventoried certipy directory."""
     from ade import collection, config
@@ -2103,6 +2196,7 @@ def run_all_tests():
         test_setup_modules_skip_selection,
         test_module_prerequisite_detection,
         test_credential_success_wins_over_share_authorization_failure,
+        test_credential_failure_status_wins_over_password_text,
         test_ldap_parser_preserves_record_boundaries_and_full_names,
         test_rid_parser_preserves_full_account_names,
         test_machine_account_quota_uses_packaged_impacket_command,
@@ -2140,6 +2234,8 @@ def run_all_tests():
         test_password_policy_without_threshold_is_not_safe_to_spray,
         test_spraying_deduplicates_case_insensitive_principals,
         test_bloodhound_uses_output_directory_and_validates_archive,
+        test_bloodhound_returns_failure_after_exhausted_retries,
+        test_main_propagates_bloodhound_failure,
         test_certipy_writes_persistent_text_and_json_artifacts,
         test_bloodyad_persists_complete_writable_object_records,
         test_hosts_update_preserves_unrelated_hosts_and_aliases,

@@ -275,7 +275,34 @@ def main():
                 if missing:
                     _report_module_skip("bloodhound", missing)
                 else:
-                    bloodhound(args.rhosts, args.fqdn, args.domain, args.username, args.password, args.kerberos)
+                    bloodhound_ready = bloodhound(
+                        args.rhosts,
+                        args.fqdn,
+                        args.domain,
+                        args.username,
+                        args.password,
+                        args.kerberos,
+                    )
+                    if bloodhound_ready is False:
+                        failure = "BloodHound collection failed after all attempts."
+                        print_status(f"[-] {failure}")
+                        if module_enabled("summary"):
+                            generate_summary(
+                                args.rhosts,
+                                args.domain,
+                                args.fqdn,
+                                args.username,
+                                args.kerberos,
+                                out_dir,
+                                cred_status,
+                                smb_signing_result=smb_signing_result,
+                                maq_result=maq_result,
+                                gpp_result=gpp_result,
+                                laps_result=laps_result,
+                                policy=None,
+                                failure=failure,
+                            )
+                        raise SystemExit(1)
 
             if module_enabled("bloodyad"):
                 missing = _missing_module_requirements("bloodyad", args)

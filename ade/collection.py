@@ -42,18 +42,8 @@ def _new_valid_zip(directory: str, before: dict[str, tuple[int, int]]) -> str | 
     return None
 
 
-def bloodhound(r: str, f: str, d: str, u: str, p: str, k: bool) -> None:
-    """
-    Run BloodHound data collector to gather AD information.
-    
-    Args:
-        r: Target IP address
-        f: Fully qualified domain name of DC
-        d: Domain name
-        u: Username
-        p: Password
-        k: Boolean indicating if Kerberos authentication is enabled
-    """
+def bloodhound(r: str, f: str, d: str, u: str, p: str, k: bool) -> bool:
+    """Run BloodHound and return whether a fresh valid archive was produced."""
     print_header(SECTION_ART["bloodhound"])
 
     kerberos_auth = ["-k"] if k else []
@@ -93,7 +83,7 @@ def bloodhound(r: str, f: str, d: str, u: str, p: str, k: bool) -> None:
         archive_path = _new_valid_zip(output_dir, before) if return_code == 0 else None
         if archive_path:
             print_status(f"\n[+] BloodHound collector saved {archive_path}.")
-            return
+            return True
         if return_code == 0:
             print_status("[-] BloodHound exited successfully but produced no valid nonempty ZIP archive.")
         
@@ -107,6 +97,7 @@ def bloodhound(r: str, f: str, d: str, u: str, p: str, k: bool) -> None:
     print_status("\n[!!!] BLOODHOUND FAILURE DETECTED [!!!]")
     print_status(f"[-] All {max_retries} attempts failed.")
     print_status("[-] Check the output above for reasons like invalid credentials, DNS failure, or network block.")
+    return False
 
 
 def bloodyad(r: str, u: str, p: str, k: bool, d: str, f: str) -> None:
