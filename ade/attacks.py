@@ -250,7 +250,7 @@ def user_spraying(
         if cred_status == "bad":
             print_status(colored("\n[-] Provided credentials invalid — skipping AS-REP checks.", "red"))
             return
-        elif cred_status in ("ok", "kerberos", "ambiguous"):
+        elif cred_status in ("ok", "kerberos", "ambiguous", "not-checked"):
             # Proceed with AS-REP checks
             if os.path.exists(users_file):
                 output, _ = run_command(

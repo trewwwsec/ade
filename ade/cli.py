@@ -103,6 +103,7 @@ def _report_module_skip(module_name, missing):
 def main():
     """Main entry point for ADE."""
     original_krb5ccname = os.environ.get("KRB5CCNAME")
+    os.environ.pop("KRB5CCNAME", None)
     config.reset_runtime_state()
 
     try:
@@ -141,7 +142,7 @@ def main():
 
         # Rerun Loop Setup
         run_authenticated_checks = True
-        cred_status = "no-creds"
+        cred_status = "not-checked"
         smb_signing_result = None
         maq_result = None
         gpp_result = None
@@ -216,7 +217,20 @@ def main():
 
             # SMB Enumeration
             if module_enabled("smb"):
-                smb_enum(args.rhosts, args.fqdn, args.domain, args.username, args.password, args.kerberos)
+                smb_ready = smb_enum(
+                    args.rhosts,
+                    args.fqdn,
+                    args.domain,
+                    args.username,
+                    args.password,
+                    args.kerberos,
+                )
+                if args.kerberos and smb_ready is False:
+                    print_status(
+                        "[-] Stopping Kerberos workflow because no validated "
+                        "ticket cache was acquired."
+                    )
+                    break
 
             # User Spraying / AS-REP Roasting
             if module_enabled("asrep"):

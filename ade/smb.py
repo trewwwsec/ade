@@ -39,17 +39,12 @@ def _find_or_stage_ccache(username: str, source_path: str | None = None) -> str 
         return None
 
 
-def smb_enum(r: str, f: str, d: str, u: str, p: str, k: bool) -> None:
+def smb_enum(r: str, f: str, d: str, u: str, p: str, k: bool) -> bool:
     """
     Perform SMB share enumeration and user discovery.
-    
-    Args:
-        r: Target IP address
-        f: Fully qualified domain name of DC
-        d: Domain name
-        u: Username
-        p: Password
-        k: Boolean indicating if Kerberos authentication is enabled
+
+    Returns False only when Kerberos ticket acquisition fails; callers must
+    stop Kerberos-dependent modules in that case.
     """
     print_header(SECTION_ART["smb_enumeration"])
     
@@ -68,6 +63,7 @@ def smb_enum(r: str, f: str, d: str, u: str, p: str, k: bool) -> None:
         # Kerberos Ticket/Connection Logic (for the second run)
         if k and f and d:
             ccache_file = os.path.abspath(get_output_path(f"{u}.ccache"))
+            os.environ.pop("KRB5CCNAME", None)
 
             # Acquire into an isolated directory so an old CWD cache can never
             # satisfy this invocation, even when getTGT.py exits zero on error.
@@ -113,8 +109,8 @@ def smb_enum(r: str, f: str, d: str, u: str, p: str, k: bool) -> None:
                 print_status("[*] To use manually in your shell, run the command shown above.")
             else:
                 print_status(f"[-] ERROR: no newly acquired Kerberos ticket was staged at '{ccache_file}'.")
-            
-            # Always try to refresh/merge usernames from RID brute (merge only adds new users)
+                return False
+
             print_status(f"\n[*] Ensuring {USERS_FILE} is up-to-date via nxc RID-brute (may merge new names).")
             create_users_from_nxc(r, users_file=get_output_path(USERS_FILE), username=u, password=p, kerberos=True, fqdn=f)
         else:
@@ -143,3 +139,5 @@ def smb_enum(r: str, f: str, d: str, u: str, p: str, k: bool) -> None:
 
         # RID Brute-Force to create user list 
         create_users_from_nxc(r, users_file=get_output_path(USERS_FILE))
+
+    return True

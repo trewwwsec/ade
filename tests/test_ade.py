@@ -1023,9 +1023,9 @@ def test_smb_enum_rejects_stale_cache_after_failed_acquisition():
             smb.run_command = fake_run_command
             smb.print_header = lambda *_args, **_kwargs: None
             smb.create_users_from_nxc = lambda *args, **kwargs: True
-            os.environ.pop("KRB5CCNAME", None)
+            os.environ["KRB5CCNAME"] = "/operator/bob.ccache"
 
-            smb.smb_enum(
+            result = smb.smb_enum(
                 "10.10.10.10",
                 "dc01.corp.local",
                 "CORP.LOCAL",
@@ -1035,6 +1035,7 @@ def test_smb_enum_rejects_stale_cache_after_failed_acquisition():
             )
 
             assert "KRB5CCNAME" not in os.environ
+            assert result is False
             assert not any(
                 cmd[0] == "nxc" and "-k" in cmd
                 for cmd, _title, _kwargs in calls
@@ -1050,6 +1051,57 @@ def test_smb_enum_rejects_stale_cache_after_failed_acquisition():
                 os.environ.pop("KRB5CCNAME", None)
             else:
                 os.environ["KRB5CCNAME"] = old_krb5ccname
+
+
+def test_main_stops_kerberos_modules_after_cache_acquisition_failure():
+    """A failed ticket acquisition must stop downstream Kerberos modules."""
+    from ade import cli
+
+    old_check_dependencies = cli.check_dependencies
+    old_check_host_nmap = cli.check_host_nmap
+    old_verify_credentials = cli.verify_credentials
+    old_smb_enum = cli.smb_enum
+    old_bloodhound = cli.bloodhound
+    old_krb5ccname = os.environ.get("KRB5CCNAME")
+    argv_backup = sys.argv[:]
+    bloodhound_calls = []
+
+    cli.check_dependencies = lambda: None
+    cli.check_host_nmap = lambda _target: True
+    cli.verify_credentials = lambda *_args: "kerberos"
+
+    def failed_smb(*_args, **_kwargs):
+        assert "KRB5CCNAME" not in os.environ
+        return False
+
+    cli.smb_enum = failed_smb
+    cli.bloodhound = lambda *args, **kwargs: bloodhound_calls.append((args, kwargs))
+    os.environ["KRB5CCNAME"] = "/operator/bob.ccache"
+    sys.argv = [
+        "ade",
+        "-r", "10.10.10.10",
+        "-d", "CORP.LOCAL",
+        "-f", "dc01.corp.local",
+        "-u", "alice",
+        "-p", "wrong",
+        "--modules", "creds,smb,bloodhound",
+    ]
+
+    try:
+        cli.main()
+    finally:
+        cli.check_dependencies = old_check_dependencies
+        cli.check_host_nmap = old_check_host_nmap
+        cli.verify_credentials = old_verify_credentials
+        cli.smb_enum = old_smb_enum
+        cli.bloodhound = old_bloodhound
+        sys.argv = argv_backup
+        if old_krb5ccname is None:
+            os.environ.pop("KRB5CCNAME", None)
+        else:
+            os.environ["KRB5CCNAME"] = old_krb5ccname
+
+    assert bloodhound_calls == []
 
 
 def test_host_check_handles_sudo_permission_error():
@@ -1306,6 +1358,43 @@ def test_run_command_shows_raw_output_in_verbose_mode():
     assert "$ demo" in output, "Verbose mode should show the raw command"
     assert "STATUS_LOGON_FAILURE" in output, "Verbose mode should show full raw output"
     print("✓ run_command() preserves raw output in verbose mode")
+
+
+def test_unverified_exact_asrep_selection_still_roasts_without_spraying():
+    """Skipping credential verification must not disable non-auth AS-REP requests."""
+    from ade import attacks, config
+
+    old_output_dir = config.OUTPUT_DIR
+    old_run_command = attacks.run_command
+    old_try_user_file = attacks.try_user_file
+    calls = []
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        config.OUTPUT_DIR = tmpdir
+        Path(tmpdir, "users.txt").write_text("alice\n", encoding="utf-8")
+
+        def fake_run_command(cmd, title, **kwargs):
+            calls.append((cmd, title, kwargs))
+            return ("", 0)
+
+        attacks.run_command = fake_run_command
+        attacks.try_user_file = lambda *args, **kwargs: calls.append(("spray", args, kwargs))
+        try:
+            attacks.user_spraying(
+                "10.10.10.10",
+                "CORP.LOCAL",
+                "dc01.corp.local",
+                "alice",
+                "secret",
+                cred_status="not-checked",
+            )
+        finally:
+            config.OUTPUT_DIR = old_output_dir
+            attacks.run_command = old_run_command
+            attacks.try_user_file = old_try_user_file
+
+    assert any(call[0][0] == "GetNPUsers.py" for call in calls if isinstance(call[0], list))
+    assert not any(call[0] == "spray" for call in calls)
 
 
 def test_supplied_unverified_credentials_never_fall_through_to_spraying():
@@ -1761,6 +1850,7 @@ def run_all_tests():
         test_user_spraying_uses_argv_for_output_dir_with_spaces,
         test_smb_enum_stages_newly_acquired_cache,
         test_smb_enum_rejects_stale_cache_after_failed_acquisition,
+        test_main_stops_kerberos_modules_after_cache_acquisition_failure,
         test_host_check_handles_sudo_permission_error,
         test_wait_for_host_succeeds_after_retries,
         test_wait_for_host_times_out,
@@ -1769,6 +1859,7 @@ def run_all_tests():
         test_run_command_filters_raw_output_by_default,
         test_run_command_shows_raw_output_in_verbose_mode,
         test_run_command_exception_clears_result_on_retry,
+        test_unverified_exact_asrep_selection_still_roasts_without_spraying,
         test_supplied_unverified_credentials_never_fall_through_to_spraying,
         test_unknown_password_policy_blocks_spraying,
         test_password_policy_without_threshold_is_not_safe_to_spray,
