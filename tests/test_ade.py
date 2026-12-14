@@ -1830,13 +1830,14 @@ def test_installer_fails_when_nmap_cannot_be_provided():
     project_root = Path(__file__).resolve().parent.parent
     with tempfile.TemporaryDirectory() as tmpdir:
         bin_dir = Path(tmpdir)
-        pipx = bin_dir / "pipx"
-        pipx.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-        pipx.chmod(0o755)
+        python3 = bin_dir / "python3"
+        python3.write_text("#!/bin/sh\nprintf '3.13\\n'\n", encoding="utf-8")
+        python3.chmod(0o755)
+        os.symlink("/usr/bin/cut", bin_dir / "cut")
         env = os.environ.copy()
-        env["PATH"] = f"{bin_dir}:/usr/bin:/bin"
+        env["PATH"] = str(bin_dir)
         result = subprocess_module.run(
-            ["bash", "install.sh"],
+            ["/bin/bash", "install.sh"],
             cwd=project_root,
             input="1\n",
             text=True,
@@ -1848,6 +1849,62 @@ def test_installer_fails_when_nmap_cannot_be_provided():
     assert result.returncode != 0
     assert "nmap is required" in result.stdout
     assert "Installation complete!" not in result.stdout
+
+
+def test_installer_exposes_user_installed_pipx_in_current_shell():
+    """Fallback pipx bootstrap must be usable without starting a new shell."""
+    import subprocess as subprocess_module
+
+    project_root = Path(__file__).resolve().parent.parent
+    with tempfile.TemporaryDirectory() as tmpdir:
+        root = Path(tmpdir)
+        bin_dir = root / "bin"
+        user_bin = root / "user-base" / "bin"
+        bin_dir.mkdir()
+        user_bin.mkdir(parents=True)
+
+        python3 = bin_dir / "python3"
+        python3.write_text(
+            "#!/bin/sh\n"
+            "if [ \"$1\" = \"-c\" ]; then printf '3.13\\n'; exit 0; fi\n"
+            "if [ \"$1\" = \"-m\" ] && [ \"$2\" = \"site\" ]; then printf '%s\\n' \"$FAKE_USER_BASE\"; exit 0; fi\n"
+            "exit 0\n",
+            encoding="utf-8",
+        )
+        python3.chmod(0o755)
+        nmap = bin_dir / "nmap"
+        nmap.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        nmap.chmod(0o755)
+        pipx = user_bin / "pipx"
+        pipx.write_text(
+            "#!/bin/sh\n"
+            "if [ \"$1\" = \"list\" ]; then\n"
+            "  for package in netexec certipy-ad bloodyad impacket bloodhound-ce ade; do\n"
+            "    printf 'package %s\\n' \"$package\"\n"
+            "  done\n"
+            "fi\n"
+            "exit 0\n",
+            encoding="utf-8",
+        )
+        pipx.chmod(0o755)
+        os.symlink("/usr/bin/cut", bin_dir / "cut")
+        os.symlink("/usr/bin/grep", bin_dir / "grep")
+
+        env = os.environ.copy()
+        env["PATH"] = str(bin_dir)
+        env["FAKE_USER_BASE"] = str(root / "user-base")
+        result = subprocess_module.run(
+            ["/bin/bash", "install.sh"],
+            cwd=project_root,
+            input="1\n",
+            text=True,
+            capture_output=True,
+            env=env,
+            timeout=30,
+        )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "Installation complete!" in result.stdout
 
 
 def run_all_tests():
@@ -1916,6 +1973,7 @@ def run_all_tests():
         test_hash_artifacts_merge_without_overwriting_prior_results,
         test_installer_exits_nonzero_when_dependency_installation_fails,
         test_installer_fails_when_nmap_cannot_be_provided,
+        test_installer_exposes_user_installed_pipx_in_current_shell,
     ]
     
     passed = 0

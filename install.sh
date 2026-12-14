@@ -66,6 +66,12 @@ ensure_pipx() {
     else
         python3 -m pip install --user pipx &>/dev/null && python3 -m pipx ensurepath &>/dev/null
     fi
+
+    # ensurepath updates future shells; expose the user scripts directory now.
+    user_base=$(python3 -m site --user-base 2>/dev/null)
+    if [ -n "$user_base" ]; then
+        export PATH="$user_base/bin:$HOME/.local/bin:$PATH"
+    fi
     
     if command -v pipx &>/dev/null; then
         echo -e "${GREEN}✓ pipx installed successfully${NC}"
