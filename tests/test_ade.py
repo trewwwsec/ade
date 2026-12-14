@@ -2393,6 +2393,133 @@ def test_installer_configures_existing_pipx_application_path():
     assert ensurepath_called
 
 
+def test_installer_configures_existing_uv_tool_path():
+    """Existing uv installations expose their configured tool-bin directory."""
+    import subprocess as subprocess_module
+
+    project_root = Path(__file__).resolve().parent.parent
+    with tempfile.TemporaryDirectory() as tmpdir:
+        root = Path(tmpdir)
+        bin_dir = root / "bin"
+        tool_bin = root / "uv-tools"
+        home = root / "home"
+        bin_dir.mkdir()
+        tool_bin.mkdir()
+        home.mkdir()
+        marker = root / "uv-tool-dir-called"
+
+        python3 = bin_dir / "python3"
+        python3.write_text("#!/bin/sh\nprintf '3.13\\n'\n", encoding="utf-8")
+        python3.chmod(0o755)
+        nmap = bin_dir / "nmap"
+        nmap.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        nmap.chmod(0o755)
+        uv = bin_dir / "uv"
+        uv.write_text(
+            "#!/bin/sh\n"
+            "if [ \"$1\" = tool ] && [ \"$2\" = dir ] && [ \"$3\" = --bin ]; then\n"
+            "  : > \"$UV_MARKER\"; printf '%s\\n' \"$UV_TOOL_BIN_DIR\"; exit 0\n"
+            "fi\n"
+            "if [ \"$1\" = tool ] && [ \"$2\" = list ]; then\n"
+            "  for package in netexec certipy-ad bloodyad impacket bloodhound-ce ade; do printf '%s 1.0\\n' \"$package\"; done\n"
+            "fi\n"
+            "exit 0\n",
+            encoding="utf-8",
+        )
+        uv.chmod(0o755)
+        os.symlink("/usr/bin/cut", bin_dir / "cut")
+        os.symlink("/usr/bin/grep", bin_dir / "grep")
+
+        env = os.environ.copy()
+        env.update(
+            {
+                "PATH": str(bin_dir),
+                "HOME": str(home),
+                "PYTHONUSERBASE": str(root / "user-base"),
+                "UV_TOOL_BIN_DIR": str(tool_bin),
+                "UV_MARKER": str(marker),
+            }
+        )
+        result = subprocess_module.run(
+            ["/bin/bash", "install.sh"],
+            cwd=project_root,
+            input="2\n",
+            text=True,
+            capture_output=True,
+            env=env,
+            timeout=30,
+        )
+        configured = marker.exists()
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert configured
+
+
+def test_installer_exposes_fresh_uv_in_current_shell():
+    """A freshly bootstrapped uv is found through UV_INSTALL_DIR immediately."""
+    import subprocess as subprocess_module
+
+    project_root = Path(__file__).resolve().parent.parent
+    with tempfile.TemporaryDirectory() as tmpdir:
+        root = Path(tmpdir)
+        bin_dir = root / "bin"
+        install_dir = root / "uv-install"
+        tool_bin = root / "uv-tools"
+        home = root / "home"
+        bin_dir.mkdir()
+        install_dir.mkdir()
+        tool_bin.mkdir()
+        home.mkdir()
+        marker = root / "uv-tool-dir-called"
+
+        python3 = bin_dir / "python3"
+        python3.write_text("#!/bin/sh\nprintf '3.13\\n'\n", encoding="utf-8")
+        python3.chmod(0o755)
+        nmap = bin_dir / "nmap"
+        nmap.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        nmap.chmod(0o755)
+        curl = bin_dir / "curl"
+        curl.write_text(
+            "#!/bin/sh\n"
+            "printf '%s\\n' '#!/bin/sh' "
+            "'if [ \"$1\" = tool ] && [ \"$2\" = dir ] && [ \"$3\" = --bin ]; then : > \"$UV_MARKER\"; printf \"%s\\\\n\" \"$UV_TOOL_BIN_DIR\"; exit 0; fi' "
+            "'if [ \"$1\" = tool ] && [ \"$2\" = list ]; then for package in netexec certipy-ad bloodyad impacket bloodhound-ce ade; do printf \"%s 1.0\\\\n\" \"$package\"; done; fi' "
+            "'exit 0' > \"$UV_INSTALL_DIR/uv\"\n"
+            "/bin/chmod +x \"$UV_INSTALL_DIR/uv\"\n"
+            "printf ':\\n'\n",
+            encoding="utf-8",
+        )
+        curl.chmod(0o755)
+        os.symlink("/bin/sh", bin_dir / "sh")
+        os.symlink("/usr/bin/cut", bin_dir / "cut")
+        os.symlink("/usr/bin/grep", bin_dir / "grep")
+
+        env = os.environ.copy()
+        env.update(
+            {
+                "PATH": str(bin_dir),
+                "HOME": str(home),
+                "PYTHONUSERBASE": str(root / "user-base"),
+                "UV_INSTALL_DIR": str(install_dir),
+                "UV_TOOL_BIN_DIR": str(tool_bin),
+                "UV_MARKER": str(marker),
+            }
+        )
+        result = subprocess_module.run(
+            ["/bin/bash", "install.sh"],
+            cwd=project_root,
+            input="2\n",
+            text=True,
+            capture_output=True,
+            env=env,
+            timeout=30,
+        )
+        configured = marker.exists()
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert configured
+
+
 def run_all_tests():
     """Run all tests."""
     print("=" * 60)
@@ -2474,6 +2601,8 @@ def run_all_tests():
         test_installer_fails_when_nmap_cannot_be_provided,
         test_installer_exposes_user_installed_pipx_in_current_shell,
         test_installer_configures_existing_pipx_application_path,
+        test_installer_configures_existing_uv_tool_path,
+        test_installer_exposes_fresh_uv_in_current_shell,
     ]
     
     passed = 0

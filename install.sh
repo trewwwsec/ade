@@ -87,17 +87,30 @@ ensure_pipx() {
     fi
 }
 
+configure_uv_path() {
+    uv_install_dir="${UV_INSTALL_DIR:-$HOME/.local/bin}"
+    export PATH="$uv_install_dir:$PATH"
+
+    uv_tool_bin=""
+    if command -v uv &>/dev/null; then
+        uv_tool_bin=$(uv tool dir --bin 2>/dev/null)
+    fi
+    uv_tool_bin="${uv_tool_bin:-${UV_TOOL_BIN_DIR:-$HOME/.local/bin}}"
+    export PATH="$uv_tool_bin:$PATH"
+}
+
+
 # Function to check and install uv
 ensure_uv() {
     if command -v uv &>/dev/null; then
+        configure_uv_path
         echo -e "${GREEN}✓ uv is already installed${NC}"
         return 0
     fi
     
     echo -e "${BLUE}→ Installing uv...${NC}"
     if curl -LsSf https://astral.sh/uv/install.sh | sh &>/dev/null; then
-        # Source the shell config to get uv in PATH
-        export PATH="$HOME/.local/bin:$PATH"
+        configure_uv_path
         if command -v uv &>/dev/null; then
             echo -e "${GREEN}✓ uv installed successfully${NC}"
         else
