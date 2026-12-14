@@ -525,6 +525,35 @@ $krb5tgs$23$*websvc$CORP.LOCAL$HTTP/web.corp.local*$deadbeef...tgshash
     print("✓ Hash parsing works correctly")
 
 
+def test_kerberoast_hashes_use_encryption_specific_modes():
+    """Kerberoast artifacts and commands match each ticket encryption type."""
+    from ade import attacks, config, summary
+
+    old_output_dir = config.OUTPUT_DIR
+    output = "\n".join(
+        [
+            "$krb5tgs$23$*rc4$CORP.LOCAL$svc*$one",
+            "$krb5tgs$17$alice$CORP.LOCAL$svc$two",
+            "$krb5tgs$18$bob$CORP.LOCAL$svc$three",
+        ]
+    )
+    with tempfile.TemporaryDirectory() as tmpdir:
+        config.OUTPUT_DIR = tmpdir
+        try:
+            count = attacks.save_kerberoast_hashes(output)
+        finally:
+            config.OUTPUT_DIR = old_output_dir
+
+        assert count == 3
+        assert Path(tmpdir, "kerberoast_hashes.txt").exists()
+        assert Path(tmpdir, "kerberoast_aes128_hashes.txt").exists()
+        assert Path(tmpdir, "kerberoast_aes256_hashes.txt").exists()
+
+    assert summary._ARTIFACT_INFO["kerberoast_hashes.txt"]["mode"] == 13100
+    assert summary._ARTIFACT_INFO["kerberoast_aes128_hashes.txt"]["mode"] == 19600
+    assert summary._ARTIFACT_INFO["kerberoast_aes256_hashes.txt"]["mode"] == 19700
+
+
 def test_save_hashes_quotes_spaced_artifact_paths():
     """Console cracking guidance round-trips paths containing spaces."""
     from ade import attacks, config
@@ -2302,6 +2331,7 @@ def run_all_tests():
         test_rid_parser_preserves_full_account_names,
         test_machine_account_quota_uses_packaged_impacket_command,
         test_hash_parsing,
+        test_kerberoast_hashes_use_encryption_specific_modes,
         test_save_hashes_quotes_spaced_artifact_paths,
         test_gpp_passwords_recovers_and_saves_credentials,
         test_gpp_passwords_no_findings,

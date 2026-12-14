@@ -29,6 +29,16 @@ _ARTIFACT_INFO = {
         "label": "Kerberoast Hashes (TGS)",
         "attack": "Offline cracking → service account credentials → silver tickets or lateral movement",
     },
+    "kerberoast_aes128_hashes.txt": {
+        "mode": 19600,
+        "label": "Kerberoast Hashes (TGS AES128)",
+        "attack": "Offline cracking → service account credentials",
+    },
+    "kerberoast_aes256_hashes.txt": {
+        "mode": 19700,
+        "label": "Kerberoast Hashes (TGS AES256)",
+        "attack": "Offline cracking → service account credentials",
+    },
     "users.txt": {
         "mode": None,
         "label": "Discovered Usernames",
