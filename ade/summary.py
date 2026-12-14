@@ -325,7 +325,7 @@ def generate_summary(
         emit_quick_reference("\n  # Password spray (after cracking one account)", "white")
         command = shlex.join(
             [
-                "crackmapexec",
+                "nxc",
                 "smb",
                 r,
                 "-u",
