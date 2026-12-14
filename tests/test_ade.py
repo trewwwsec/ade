@@ -856,6 +856,35 @@ def test_generate_summary_degrades_gracefully_without_results():
     print("✓ generate_summary() degrades gracefully without check results")
 
 
+def test_summary_inventories_persisted_credential_artifacts():
+    """Rebuilt summaries discover credential artifacts from prior runs."""
+    from ade import config, summary
+
+    old_output_dir = config.OUTPUT_DIR
+    with tempfile.TemporaryDirectory() as tmpdir:
+        config.OUTPUT_DIR = tmpdir
+        Path(tmpdir, "gpp_passwords.txt").write_text("raw GPP record\n", encoding="utf-8")
+        Path(tmpdir, "laps_passwords.txt").write_text(
+            '{"computer":"WS01$","username":"Admin","password":"secret"}\n',
+            encoding="utf-8",
+        )
+        buf = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(buf):
+                summary.generate_summary(
+                    "10.10.10.10", "CORP.LOCAL", None, "", False, tmpdir, "no-creds"
+                )
+        finally:
+            config.OUTPUT_DIR = old_output_dir
+
+        printed = buf.getvalue()
+        saved = Path(tmpdir, "ade_summary.txt").read_text(encoding="utf-8")
+        assert "GPP/cpassword Credentials" in printed
+        assert "LAPS Local Admin Passwords" in printed
+        assert "gpp_passwords.txt" in saved
+        assert "laps_passwords.txt" in saved
+
+
 def test_init_debug_log_creates_output_dir_on_first_write():
     """Test debug log creation lazily creates the configured output dir."""
     print("Testing debug log lazy output dir creation...")
@@ -2085,6 +2114,7 @@ def run_all_tests():
         test_generate_summary_uses_real_findings,
         test_summary_shell_quotes_kerberos_cache_and_artifact_paths,
         test_generate_summary_degrades_gracefully_without_results,
+        test_summary_inventories_persisted_credential_artifacts,
         test_asrep_roastable_user_extraction,
         test_get_user_spns_no_preauth_args_with_spaced_users_file,
         test_asrep_roastable_users_request_spns_without_auth,

@@ -105,20 +105,37 @@ def generate_summary(
     print(colored("─" * 50, "magenta"))
 
     artifacts_found = 0
-
-    # GPP/LAPS recovered credentials get top billing — direct plaintext creds,
-    # more immediately actionable than a hash file that still needs cracking.
-    if gpp_result and gpp_result.get("found"):
+    credential_artifacts = []
+    credential_specs = [
+        (
+            gpp_result,
+            "gpp_passwords.txt",
+            "GPP/cpassword Credentials",
+            "credential(s)",
+            "Try directly against SMB/LDAP/WinRM — no cracking needed",
+        ),
+        (
+            laps_result,
+            "laps_passwords.txt",
+            "LAPS Local Admin Passwords",
+            "password(s)",
+            "Direct local Administrator access on the listed computer(s)",
+        ),
+    ]
+    for result, filename, label, unit, usage in credential_specs:
+        if result and result.get("found"):
+            path = result["path"]
+            detail = f"{result['count']} {unit}"
+        else:
+            path = get_output_path(filename)
+            if not os.path.exists(path):
+                continue
+            detail = f"{os.path.getsize(path)} bytes"
+        credential_artifacts.append((label, path, detail, usage))
         artifacts_found += 1
-        print(colored("\n  [GPP/cpassword Credentials]", "green"))
-        print(f"    Path:   {gpp_result['path']}  ({gpp_result['count']} credential(s))")
-        print("    Use:    Try directly against SMB/LDAP/WinRM — no cracking needed")
-
-    if laps_result and laps_result.get("found"):
-        artifacts_found += 1
-        print(colored("\n  [LAPS Local Admin Passwords]", "green"))
-        print(f"    Path:   {laps_result['path']}  ({laps_result['count']} password(s))")
-        print("    Use:    Direct local Administrator access on the listed computer(s)")
+        print(colored(f"\n  [{label}]", "green"))
+        print(f"    Path:   {path}  ({detail})")
+        print(f"    Use:    {usage}")
 
     for filename, info in _ARTIFACT_INFO.items():
         path = get_output_path(filename)
@@ -331,11 +348,8 @@ def generate_summary(
         full_text.append("  ARTIFACT INVENTORY")
         full_text.append("─" * 50)
 
-        if gpp_result and gpp_result.get("found"):
-            full_text.append(f"  [GPP/cpassword Credentials] → {gpp_result['path']} ({gpp_result['count']} credential(s))")
-
-        if laps_result and laps_result.get("found"):
-            full_text.append(f"  [LAPS Local Admin Passwords] → {laps_result['path']} ({laps_result['count']} password(s))")
+        for label, path, detail, _usage in credential_artifacts:
+            full_text.append(f"  [{label}] → {path} ({detail})")
 
         for filename, info in _ARTIFACT_INFO.items():
             path = get_output_path(filename)
