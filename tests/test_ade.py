@@ -2050,7 +2050,11 @@ def test_installer_exits_nonzero_when_dependency_installation_fails():
         nmap.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
         nmap.chmod(0o755)
         env = os.environ.copy()
-        env["PATH"] = f"{bin_dir}:{env['PATH']}"
+        home = Path(tmpdir, "home")
+        home.mkdir()
+        env["HOME"] = str(home)
+        env["PYTHONUSERBASE"] = str(Path(tmpdir, "user-base"))
+        env["PATH"] = f"{bin_dir}:/usr/bin:/bin"
         result = subprocess_module.run(
             ["bash", "install.sh"],
             cwd=project_root,
@@ -2077,6 +2081,10 @@ def test_installer_fails_when_nmap_cannot_be_provided():
         python3.chmod(0o755)
         os.symlink("/usr/bin/cut", bin_dir / "cut")
         env = os.environ.copy()
+        home = Path(tmpdir, "home")
+        home.mkdir()
+        env["HOME"] = str(home)
+        env["PYTHONUSERBASE"] = str(Path(tmpdir, "user-base"))
         env["PATH"] = str(bin_dir)
         result = subprocess_module.run(
             ["/bin/bash", "install.sh"],
@@ -2133,6 +2141,10 @@ def test_installer_exposes_user_installed_pipx_in_current_shell():
         os.symlink("/usr/bin/grep", bin_dir / "grep")
 
         env = os.environ.copy()
+        home = root / "home"
+        home.mkdir()
+        env["HOME"] = str(home)
+        env["PYTHONUSERBASE"] = str(root / "user-base")
         env["PATH"] = str(bin_dir)
         env["FAKE_USER_BASE"] = str(root / "user-base")
         result = subprocess_module.run(
@@ -2189,6 +2201,10 @@ def test_installer_configures_existing_pipx_application_path():
         os.symlink("/usr/bin/grep", bin_dir / "grep")
 
         env = os.environ.copy()
+        home = root / "home"
+        home.mkdir()
+        env["HOME"] = str(home)
+        env["PYTHONUSERBASE"] = str(root / "user-base")
         env["PATH"] = str(bin_dir)
         env["FAKE_USER_BASE"] = str(root / "user-base")
         env["PIPX_MARKER"] = str(marker)
