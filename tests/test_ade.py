@@ -338,6 +338,25 @@ def test_module_prerequisite_detection():
     print("✓ Module prerequisites are reported correctly")
 
 
+def test_credential_success_wins_over_share_authorization_failure():
+    """Authenticated sessions remain valid when share listing is denied."""
+    from ade import credentials
+
+    old_run = credentials.subprocess.run
+
+    class _Result:
+        stdout = "[+] CORP\\alice:secret\nError enumerating shares: STATUS_ACCESS_DENIED\n"
+        stderr = ""
+
+    credentials.subprocess.run = lambda *args, **kwargs: _Result()
+    try:
+        assert credentials.verify_credentials(
+            "10.10.10.10", "alice", "secret"
+        ) == "ok"
+    finally:
+        credentials.subprocess.run = old_run
+
+
 def test_ldap_parser_preserves_record_boundaries_and_full_names():
     """LDAP records retain their own descriptions and complete attribute values."""
     from ade.ldap import _parse_ldap_user_records
@@ -1117,9 +1136,11 @@ def test_main_stops_kerberos_modules_after_cache_acquisition_failure():
     old_verify_credentials = cli.verify_credentials
     old_smb_enum = cli.smb_enum
     old_bloodhound = cli.bloodhound
+    old_generate_summary = cli.generate_summary
     old_krb5ccname = os.environ.get("KRB5CCNAME")
     argv_backup = sys.argv[:]
     bloodhound_calls = []
+    summary_calls = []
 
     cli.check_dependencies = lambda: None
     cli.check_host_nmap = lambda _target: True
@@ -1131,6 +1152,7 @@ def test_main_stops_kerberos_modules_after_cache_acquisition_failure():
 
     cli.smb_enum = failed_smb
     cli.bloodhound = lambda *args, **kwargs: bloodhound_calls.append((args, kwargs))
+    cli.generate_summary = lambda *args, **kwargs: summary_calls.append((args, kwargs))
     os.environ["KRB5CCNAME"] = "/operator/bob.ccache"
     sys.argv = [
         "ade",
@@ -1139,17 +1161,23 @@ def test_main_stops_kerberos_modules_after_cache_acquisition_failure():
         "-f", "dc01.corp.local",
         "-u", "alice",
         "-p", "wrong",
-        "--modules", "creds,smb,bloodhound",
+        "--modules", "creds,smb,bloodhound,summary",
     ]
 
     try:
-        cli.main()
+        try:
+            cli.main()
+        except SystemExit as exc:
+            assert exc.code == 1
+        else:
+            raise AssertionError("Kerberos acquisition failure must exit nonzero")
     finally:
         cli.check_dependencies = old_check_dependencies
         cli.check_host_nmap = old_check_host_nmap
         cli.verify_credentials = old_verify_credentials
         cli.smb_enum = old_smb_enum
         cli.bloodhound = old_bloodhound
+        cli.generate_summary = old_generate_summary
         sys.argv = argv_backup
         if old_krb5ccname is None:
             os.environ.pop("KRB5CCNAME", None)
@@ -1157,6 +1185,8 @@ def test_main_stops_kerberos_modules_after_cache_acquisition_failure():
             os.environ["KRB5CCNAME"] = old_krb5ccname
 
     assert bloodhound_calls == []
+    assert len(summary_calls) == 1
+    assert "Kerberos ticket acquisition failed" in summary_calls[0][1]["failure"]
 
 
 def test_host_check_handles_sudo_permission_error():
@@ -1945,6 +1975,7 @@ def run_all_tests():
         test_setup_modules_exact_selection,
         test_setup_modules_skip_selection,
         test_module_prerequisite_detection,
+        test_credential_success_wins_over_share_authorization_failure,
         test_ldap_parser_preserves_record_boundaries_and_full_names,
         test_rid_parser_preserves_full_account_names,
         test_machine_account_quota_uses_packaged_impacket_command,

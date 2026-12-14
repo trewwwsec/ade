@@ -56,6 +56,7 @@ def generate_summary(
     gpp_result: dict | None = None,
     laps_result: dict | None = None,
     policy: dict | None = None,
+    failure: str | None = None,
 ) -> None:
     """
     Print a structured findings summary to stdout and write a summary file.
@@ -75,6 +76,7 @@ def generate_summary(
         gpp_result: Return value of checks.gpp_passwords(), or None if skipped
         laps_result: Return value of checks.laps_readable(), or None if skipped
         policy: Return value of policy.get_password_policy(), or None if unavailable
+        failure: Fatal workflow failure to record in the persisted report
     """
     print_header(SECTION_ART["findings_summary"])
 
@@ -89,6 +91,8 @@ def generate_summary(
     summary_lines.append(f"  Creds:      {u + ':***' if u else 'None'}")
     summary_lines.append(f"  Output:     {out_dir or os.getcwd()}")
     summary_lines.append(f"  Time:       {datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+    if failure:
+        summary_lines.append(f"  Failure:    {failure}")
     summary_lines.append("=" * 60)
     summary_lines.append("")
 

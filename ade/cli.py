@@ -226,11 +226,25 @@ def main():
                     args.kerberos,
                 )
                 if args.kerberos and smb_ready is False:
-                    print_status(
-                        "[-] Stopping Kerberos workflow because no validated "
-                        "ticket cache was acquired."
-                    )
-                    break
+                    failure = "Kerberos ticket acquisition failed; dependent modules were not run."
+                    print_status(f"[-] {failure}")
+                    if module_enabled("summary"):
+                        generate_summary(
+                            args.rhosts,
+                            args.domain,
+                            args.fqdn,
+                            args.username,
+                            args.kerberos,
+                            out_dir,
+                            cred_status,
+                            smb_signing_result=smb_signing_result,
+                            maq_result=maq_result,
+                            gpp_result=gpp_result,
+                            laps_result=laps_result,
+                            policy=None,
+                            failure=failure,
+                        )
+                    raise SystemExit(1)
 
             # User Spraying / AS-REP Roasting
             if module_enabled("asrep"):

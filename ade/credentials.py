@@ -72,15 +72,15 @@ def verify_credentials(r: str, u: str, p: str) -> str:
             print_status("[-] No output from nxc smb probe; treating as ambiguous.")
             return "ambiguous"
 
-        # explicit failures
-        if re.search(r'STATUS_ACCESS_DENIED|STATUS_LOGON_FAILURE|NT_STATUS_LOGON_FAILURE|authentication failed', text, re.IGNORECASE):
-            print_status("[-] Provided credentials failed SMB authentication.")
-            return "bad"
-
-        # explicit success markers
+        # Authentication success is authoritative even when a subsequent
+        # operation (such as share listing) is denied.
         if re.search(r'\[\+\]|Authenticated|STATUS_SUCCESS', text, re.IGNORECASE):
             print_status("[+] Credentials validated (SMB authentication succeeded).")
             return "ok"
+
+        if re.search(r'STATUS_ACCESS_DENIED|STATUS_LOGON_FAILURE|NT_STATUS_LOGON_FAILURE|authentication failed', text, re.IGNORECASE):
+            print_status("[-] Provided credentials failed SMB authentication.")
+            return "bad"
 
         # ambiguous but non-empty output - show why
         print_status("[!] Credential verification returned ambiguous result.")
