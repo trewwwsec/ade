@@ -5,6 +5,7 @@ Attack modules for ADE - password spraying, AS-REP roasting, Kerberoasting.
 
 import subprocess
 import os
+import shlex
 import re
 from termcolor import colored
 
@@ -30,8 +31,8 @@ def _extract_asrep_roastable_users(output: str) -> list:
 
     users = []
     seen = set()
-    for match in re.finditer(r"^\$krb5asrep\$(?:\d+\$)?([^@\s:]+)@[^:\s]+:", output, re.MULTILINE | re.IGNORECASE):
-        username = match.group(1)
+    for match in re.finditer(r"^\$krb5asrep\$(?:\d+\$)?([^@:\r\n]+?)@[^:\s]+:", output, re.MULTILINE | re.IGNORECASE):
+        username = match.group(1).strip()
         key = username.lower()
         if key in seen:
             continue
@@ -124,8 +125,8 @@ def save_hashes(output, pattern, filename, hashcat_mode, hash_type):
         with open(path, "w", encoding="utf-8") as f:
             f.write("\n".join(merged_hashes) + "\n")
         print_status(f"\n[+] Saved {len(hashes)} {hash_type} hash(es) to {path}")
-        print(colored(f"    hashcat -m {hashcat_mode} {path} <wordlist>", "yellow"))
-        print(colored(f"    john --wordlist=<wordlist> {path}", "yellow"))
+        print(colored(f"    {shlex.join(['hashcat', '-m', str(hashcat_mode), path, '<wordlist>'])}", "yellow"))
+        print(colored(f"    {shlex.join(['john', '--wordlist=<wordlist>', path])}", "yellow"))
     except Exception as e:
         print_status(f"[-] Failed to save hashes to {path}: {e}")
 

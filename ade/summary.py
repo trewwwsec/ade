@@ -145,7 +145,10 @@ def generate_summary(
             print(colored(f"\n  [{info['label']}]", "green"))
             print(f"    Path:   {path}  ({size} bytes)")
             if info["mode"]:
-                print(colored(f"    Crack:  hashcat -m {info['mode']} {path} <wordlist>", "yellow"))
+                crack_command = shlex.join(
+                    ["hashcat", "-m", str(info["mode"]), path, "<wordlist>"]
+                )
+                print(colored(f"    Crack:  {crack_command}", "yellow"))
             print(f"    Use:    {info['attack']}")
 
     # Check for certipy output
@@ -356,7 +359,9 @@ def generate_summary(
             if os.path.exists(path):
                 full_text.append(f"  [{info['label']}] → {path}")
                 if info["mode"]:
-                    full_text.append(f"    hashcat -m {info['mode']} {path} <wordlist>")
+                    full_text.append(
+                        f"    {shlex.join(['hashcat', '-m', str(info['mode']), path, '<wordlist>'])}"
+                    )
 
         certipy_path = get_output_path(_CERTIPY_DIR)
         if os.path.isdir(certipy_path):

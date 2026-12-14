@@ -500,6 +500,35 @@ $krb5tgs$23$*websvc$CORP.LOCAL$HTTP/web.corp.local*$deadbeef...tgshash
     print("✓ Hash parsing works correctly")
 
 
+def test_save_hashes_quotes_spaced_artifact_paths():
+    """Console cracking guidance round-trips paths containing spaces."""
+    from ade import attacks, config
+    import shlex
+
+    old_output_dir = config.OUTPUT_DIR
+    with tempfile.TemporaryDirectory(prefix="ade hashes ") as tmpdir:
+        config.OUTPUT_DIR = tmpdir
+        buf = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(buf):
+                attacks.save_hashes(
+                    "$krb5asrep$23$alice@CORP.LOCAL:hash",
+                    r"(\$krb5asrep\$.+)$",
+                    "asrep_hashes.txt",
+                    18200,
+                    "AS-REP",
+                )
+        finally:
+            config.OUTPUT_DIR = old_output_dir
+
+        artifact = os.path.join(tmpdir, "asrep_hashes.txt")
+        lines = buf.getvalue().splitlines()
+        hashcat = next(line.strip() for line in lines if line.strip().startswith("hashcat "))
+        john = next(line.strip() for line in lines if line.strip().startswith("john "))
+        assert artifact in shlex.split(hashcat)
+        assert artifact in shlex.split(john)
+
+
 def test_asrep_roastable_user_extraction():
     """Test AS-REP hash output yields unique no-preauth usernames."""
     print("Testing AS-REP roastable user extraction...")
@@ -509,10 +538,11 @@ def test_asrep_roastable_user_extraction():
 $krb5asrep$23$JSmith@CORP.LOCAL:abc123
 $krb5asrep$23$admin@CORP.LOCAL:def456
 $krb5asrep$23$jsmith@CORP.LOCAL:duplicate
+$krb5asrep$23$Service Account@CORP.LOCAL:spaced
 not a hash
 """
 
-    assert _extract_asrep_roastable_users(output) == ["JSmith", "admin"]
+    assert _extract_asrep_roastable_users(output) == ["JSmith", "admin", "Service Account"]
     assert _extract_asrep_roastable_users("") == []
     assert _extract_asrep_roastable_users(None) == []
 
@@ -824,6 +854,7 @@ def test_summary_shell_quotes_kerberos_cache_and_artifact_paths():
     old_output_dir = config.OUTPUT_DIR
     with tempfile.TemporaryDirectory(prefix="ade summary ") as tmpdir:
         config.OUTPUT_DIR = tmpdir
+        Path(tmpdir, "asrep_hashes.txt").write_text("hash\n", encoding="utf-8")
         try:
             summary.generate_summary(
                 "10.10.10.10",
@@ -842,10 +873,12 @@ def test_summary_shell_quotes_kerberos_cache_and_artifact_paths():
         secrets = next(line.strip() for line in contents.splitlines() if "secretsdump.py" in line)
         spray = next(line.strip() for line in contents.splitlines() if "crackmapexec smb" in line)
         cache_assignment = f"KRB5CCNAME={os.path.join(tmpdir, 'alice.ccache')}"
+        hashcat = next(line.strip() for line in contents.splitlines() if line.strip().startswith("hashcat "))
 
         assert shlex.split(winrm)[0] == cache_assignment
         assert shlex.split(secrets)[0] == cache_assignment
         assert os.path.join(tmpdir, "users.txt") in shlex.split(spray)
+        assert os.path.join(tmpdir, "asrep_hashes.txt") in shlex.split(hashcat)
 
 
 def test_generate_summary_degrades_gracefully_without_results():
@@ -2201,6 +2234,7 @@ def run_all_tests():
         test_rid_parser_preserves_full_account_names,
         test_machine_account_quota_uses_packaged_impacket_command,
         test_hash_parsing,
+        test_save_hashes_quotes_spaced_artifact_paths,
         test_gpp_passwords_recovers_and_saves_credentials,
         test_gpp_passwords_no_findings,
         test_laps_readable_recovers_and_saves_passwords,
