@@ -216,6 +216,7 @@ def gpp_passwords(r: str, u: str = "", p: str = "") -> dict:
 
     findings = []
     raw_outputs = []
+    all_commands_ok = True
 
     for module in ("gpp_password", "gpp_autologin"):
         output, rc = run_command(
@@ -223,13 +224,19 @@ def gpp_passwords(r: str, u: str = "", p: str = "") -> dict:
             f"Check for GPP cached credentials ({module}, {label_suffix})",
             capture_output=True,
         )
+        if rc != 0:
+            all_commands_ok = False
+            continue
         if output:
             raw_outputs.append(output.rstrip())
             findings.extend(_parse_gpp_output(output, module))
 
     if not findings:
         print_status("[!] No GPP credentials recovered.")
-        return {"found": False, "count": 0, "path": None}
+        result = {"found": False, "count": 0, "path": None}
+        if not all_commands_ok:
+            result["ok"] = False
+        return result
 
     path = get_output_path("gpp_passwords.txt")
     try:
@@ -244,8 +251,12 @@ def gpp_passwords(r: str, u: str = "", p: str = "") -> dict:
         )
     except Exception as e:
         print_status(f"[-] Failed to save GPP credentials to {path}: {e}")
+        return {"found": False, "count": 0, "path": None, "ok": False}
 
-    return {"found": True, "count": len(findings), "path": path}
+    result = {"found": True, "count": len(findings), "path": path}
+    if not all_commands_ok:
+        result["ok"] = False
+    return result
 
 
 def laps_readable(r: str, u: str, p: str, d: str, k: bool = False) -> dict:
@@ -278,6 +289,9 @@ def laps_readable(r: str, u: str, p: str, d: str, k: bool = False) -> dict:
         "Check LAPS password readability",
         capture_output=True,
     )
+    if rc != 0:
+        print_status("[!] LAPS enumeration failed.")
+        return {"found": False, "count": 0, "path": None, "ok": False}
 
     if not output or not output.strip():
         print_status("[!] Could not retrieve LAPS status.")
@@ -328,5 +342,6 @@ def laps_readable(r: str, u: str, p: str, d: str, k: bool = False) -> dict:
             print_status(colored(f"    → {computer} ({user}): {password}", "green"))
     except Exception as e:
         print_status(f"[-] Failed to save LAPS passwords to {path}: {e}")
+        return {"found": False, "count": 0, "path": None, "ok": False}
 
     return {"found": True, "count": len(entries), "path": path}

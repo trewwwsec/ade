@@ -100,9 +100,13 @@ def smb_enum(r: str, f: str, d: str, u: str, p: str, k: bool) -> bool:
                 # Small additional delay to ensure file is fully written
                 time.sleep(0.5)
                 
-                # NOW run NXC Kerberos Share Enumeration (using FQDN) with the ticket ready - with intelligent retry
-                run_command(["nxc", "smb", f, "-u", u, "-p", p, "-k", "--shares"], 
-                           "Enumerate SMB shares (Kerberos with nxc)", retry_on_invalid=True)
+                _, share_return_code = run_command(
+                    ["nxc", "smb", f, "-u", u, "-p", p, "-k", "--shares"],
+                    "Enumerate SMB shares (Kerberos with nxc)",
+                    retry_on_invalid=True,
+                )
+                if share_return_code != 0:
+                    return False
                 
                 cmd_str = (
                     f"KRB5CCNAME={shlex.quote(active_ccache)} "
@@ -123,24 +127,31 @@ def smb_enum(r: str, f: str, d: str, u: str, p: str, k: bool) -> bool:
             create_users_from_nxc(r, users_file=get_output_path(USERS_FILE), username=u, password=p, kerberos=True, fqdn=f)
         else:
             # NTLM/Kerberos Authenticated Checks (Uses IP address)
-            run_command(["nxc", "smb", r] + auth_opts + ["--shares"], 
-                       "Enumerate SMB shares (Authenticated)", retry_on_invalid=True)
-            create_users_from_nxc(r, users_file=get_output_path(USERS_FILE), username=u, password=p)
+            _, share_return_code = run_command(
+                ["nxc", "smb", r] + auth_opts + ["--shares"],
+                "Enumerate SMB shares (Authenticated)",
+                retry_on_invalid=True,
+            )
+            if share_return_code != 0:
+                return False
 
     # Anonymous/Guest Path (ONLY runs if NO credentials were provided) 
     else:
         print_status("\n[*] Running initial Anonymous/Guest checks...")
 
-        # Anonymous Shares (no extra quotes) - with intelligent retry
-        run_command(["nxc", "smb", r, "-u", "anonymous", "-p", "", "--shares"],
-                    "Enumerate SMB shares (Anonymous) ", retry_on_invalid=True)
-        
-        # Add delay between commands to avoid connection issues
+        _, anonymous_return_code = run_command(
+            ["nxc", "smb", r, "-u", "anonymous", "-p", "", "--shares"],
+            "Enumerate SMB shares (Anonymous) ",
+            retry_on_invalid=True,
+        )
         time.sleep(1)
-
-        # Guest Shares - with intelligent retry
-        run_command(["nxc", "smb", r, "-u", "guest", "-p", "", "--shares"],
-                    "Enumerate SMB shares (Guest) ", retry_on_invalid=True)
+        _, guest_return_code = run_command(
+            ["nxc", "smb", r, "-u", "guest", "-p", "", "--shares"],
+            "Enumerate SMB shares (Guest) ",
+            retry_on_invalid=True,
+        )
+        if anonymous_return_code != 0 and guest_return_code != 0:
+            return False
         
         # Add delay before RID brute-force
         time.sleep(1)

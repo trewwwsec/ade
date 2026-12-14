@@ -149,6 +149,27 @@ def main():
         laps_result = None
         policy = None
 
+        def stop_with_failure(failure: str) -> None:
+            print_status(f"[-] {failure}")
+            if module_enabled("summary"):
+                generate_summary(
+                    args.rhosts,
+                    args.domain,
+                    args.fqdn,
+                    args.username,
+                    args.kerberos,
+                    out_dir,
+                    cred_status,
+                    smb_signing_result=smb_signing_result,
+                    maq_result=maq_result,
+                    gpp_result=gpp_result,
+                    laps_result=laps_result,
+                    policy=None,
+                    failure=failure,
+                )
+            raise SystemExit(1)
+
+
         while run_authenticated_checks:
             if not args.kerberos:
                 # Print the colored ASCII Art
@@ -225,26 +246,13 @@ def main():
                     args.password,
                     args.kerberos,
                 )
-                if args.kerberos and smb_ready is False:
-                    failure = "Kerberos ticket acquisition failed; dependent modules were not run."
-                    print_status(f"[-] {failure}")
-                    if module_enabled("summary"):
-                        generate_summary(
-                            args.rhosts,
-                            args.domain,
-                            args.fqdn,
-                            args.username,
-                            args.kerberos,
-                            out_dir,
-                            cred_status,
-                            smb_signing_result=smb_signing_result,
-                            maq_result=maq_result,
-                            gpp_result=gpp_result,
-                            laps_result=laps_result,
-                            policy=None,
-                            failure=failure,
-                        )
-                    raise SystemExit(1)
+                if smb_ready is False:
+                    failure = (
+                        "Kerberos ticket acquisition failed; dependent modules were not run."
+                        if args.kerberos
+                        else "SMB enumeration failed; dependent modules were not run."
+                    )
+                    stop_with_failure(failure)
 
             # User Spraying / AS-REP Roasting
             if module_enabled("asrep"):
@@ -260,15 +268,16 @@ def main():
                 if missing:
                     _report_module_skip("kerberoast", missing)
                 else:
-                    rerun_kerberos = kerberoasting(
+                    kerberoast_status = kerberoasting(
                         args.rhosts, args.fqdn, args.domain, args.username, args.password, args.kerberos
                     )
-
-                    if rerun_kerberos and not args.kerberos:
+                    if kerberoast_status in (True, "rerun") and not args.kerberos:
                         args.kerberos = True
                         run_authenticated_checks = True
                         print_status("[*] Restarting Enumeration with Kerberos Enabled")
                         continue
+                    if kerberoast_status == "failed":
+                        stop_with_failure("Kerberoast execution failed.")
 
             if module_enabled("bloodhound"):
                 missing = _missing_module_requirements("bloodhound", args)
@@ -284,39 +293,23 @@ def main():
                         args.kerberos,
                     )
                     if bloodhound_ready is False:
-                        failure = "BloodHound collection failed after all attempts."
-                        print_status(f"[-] {failure}")
-                        if module_enabled("summary"):
-                            generate_summary(
-                                args.rhosts,
-                                args.domain,
-                                args.fqdn,
-                                args.username,
-                                args.kerberos,
-                                out_dir,
-                                cred_status,
-                                smb_signing_result=smb_signing_result,
-                                maq_result=maq_result,
-                                gpp_result=gpp_result,
-                                laps_result=laps_result,
-                                policy=None,
-                                failure=failure,
-                            )
-                        raise SystemExit(1)
+                        stop_with_failure("BloodHound collection failed after all attempts.")
 
             if module_enabled("bloodyad"):
                 missing = _missing_module_requirements("bloodyad", args)
                 if missing:
                     _report_module_skip("bloodyad", missing)
                 else:
-                    bloodyad(args.rhosts, args.username, args.password, args.kerberos, args.domain, args.fqdn)
+                    if bloodyad(args.rhosts, args.username, args.password, args.kerberos, args.domain, args.fqdn) is False:
+                        stop_with_failure("bloodyAD enumeration failed.")
 
             if module_enabled("adcs"):
                 missing = _missing_module_requirements("adcs", args)
                 if missing:
                     _report_module_skip("adcs", missing)
                 else:
-                    adcs_certipy(args.rhosts, args.fqdn, args.domain, args.username, args.password, args.kerberos)
+                    if adcs_certipy(args.rhosts, args.fqdn, args.domain, args.username, args.password, args.kerberos) is False:
+                        stop_with_failure("ADCS enumeration failed.")
 
             # CPTS-focused checks (no credential prerequisites for smb-signing/gpp)
             if module_enabled("smb-signing"):
@@ -324,6 +317,8 @@ def main():
 
             if module_enabled("gpp"):
                 gpp_result = gpp_passwords(args.rhosts, args.username, args.password)
+                if gpp_result.get("ok") is False:
+                    stop_with_failure("GPP credential enumeration failed.")
 
             if module_enabled("maq"):
                 missing = _missing_module_requirements("maq", args)
@@ -338,6 +333,8 @@ def main():
                     _report_module_skip("laps", missing)
                 else:
                     laps_result = laps_readable(args.rhosts, args.username, args.password, args.domain, args.kerberos)
+                    if laps_result.get("ok") is False:
+                        stop_with_failure("LAPS enumeration failed.")
 
             # Findings summary — always runs last when enabled
             if module_enabled("summary"):

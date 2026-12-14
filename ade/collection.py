@@ -100,7 +100,7 @@ def bloodhound(r: str, f: str, d: str, u: str, p: str, k: bool) -> bool:
     return False
 
 
-def bloodyad(r: str, u: str, p: str, k: bool, d: str, f: str) -> None:
+def bloodyad(r: str, u: str, p: str, k: bool, d: str, f: str) -> bool:
     """
     Check for writable AD objects using bloodyAD.
     
@@ -121,11 +121,14 @@ def bloodyad(r: str, u: str, p: str, k: bool, d: str, f: str) -> None:
     # Note: bloodyAD often requires FQDN for the host argument when using Kerberos.
     cmd = ["bloodyAD", "-u", u, "-p", p] + kerberos_auth + ["-d", d, "--dc-ip", r, "--host", f, "get", "writable"]
 
-    output, _ = run_command(
+    output, return_code = run_command(
         cmd,
         "Check for writable objects with bloodyAD",
         capture_output=True,
     )
+    if return_code != 0:
+        print_status("[-] bloodyAD writable-object enumeration failed.")
+        return False
     if output:
         path = get_output_path("bloodyad_writable.txt")
         try:
@@ -135,9 +138,11 @@ def bloodyad(r: str, u: str, p: str, k: bool, d: str, f: str) -> None:
             print_status(f"[+] Saved complete writable-object output to {path}")
         except Exception as e:
             print_status(f"[-] Failed to save writable-object output to {path}: {e}")
+            return False
+    return True
 
 
-def adcs_certipy(r: str, f: str, d: str, u: str, p: str, k: bool) -> None:
+def adcs_certipy(r: str, f: str, d: str, u: str, p: str, k: bool) -> bool:
     """
     Enumerate ADCS (Active Directory Certificate Services) vulnerabilities.
     
@@ -154,8 +159,10 @@ def adcs_certipy(r: str, f: str, d: str, u: str, p: str, k: bool) -> None:
     auth_opts = ["-u", u, "-p", p]
     kerberos_flag_list = ["-k"] if k else []
 
-    # NXC Check
-    run_command(["nxc", "ldap", r] + auth_opts + kerberos_flag_list + ["-M", "adcs"], "Check for ADCS with nxc")
+    _, nxc_return_code = run_command(
+        ["nxc", "ldap", r] + auth_opts + kerberos_flag_list + ["-M", "adcs"],
+        "Check for ADCS with nxc",
+    )
 
     certipy_dir = os.path.abspath(get_output_path("certipy"))
     os.makedirs(certipy_dir, exist_ok=True)
@@ -174,10 +181,11 @@ def adcs_certipy(r: str, f: str, d: str, u: str, p: str, k: bool) -> None:
             "certipy", "find", "-target", f, "-u", f"{u}@{d}", "-p", p, "-k",
             *common_find_args,
         ]
-        run_command(certipy_cmd, "Find vulnerable cert templates (Kerberos)", timeout=120)
+        _, certipy_return_code = run_command(certipy_cmd, "Find vulnerable cert templates (Kerberos)", timeout=120)
     else:
         certipy_cmd = [
             "certipy", "find", "-u", u, "-p", p,
             *common_find_args,
         ]
-        run_command(certipy_cmd, "Find vulnerable cert templates (NTLM)", timeout=120)
+        _, certipy_return_code = run_command(certipy_cmd, "Find vulnerable cert templates (NTLM)", timeout=120)
+    return nxc_return_code == 0 and certipy_return_code == 0

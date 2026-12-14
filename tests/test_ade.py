@@ -1889,6 +1889,96 @@ def test_main_propagates_bloodhound_failure():
     assert "BloodHound collection failed" in summary_calls[0][1]["failure"]
 
 
+def test_module_functions_report_command_failures():
+    """Enabled modules distinguish execution failure from empty findings."""
+    from ade import attacks, checks, collection, config, smb
+
+    old_output_dir = config.OUTPUT_DIR
+    old_collection_run = collection.run_command
+    old_checks_run = checks.run_command
+    old_attacks_run = attacks.run_command
+    old_smb_run = smb.run_command
+    old_create_users = smb.create_users_from_nxc
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        config.OUTPUT_DIR = tmpdir
+        try:
+            collection.run_command = lambda *args, **kwargs: ("authentication failed", 1)
+            assert collection.bloodyad(
+                "10.10.10.10", "alice", "secret", False, "CORP.LOCAL", "dc01.corp.local"
+            ) is False
+            assert not Path(tmpdir, "bloodyad_writable.txt").exists()
+
+            collection.run_command = lambda cmd, *args, **kwargs: (
+                ("timeout", 124) if cmd[0] == "certipy" else ("", 0)
+            )
+            assert collection.adcs_certipy(
+                "10.10.10.10", "dc01.corp.local", "CORP.LOCAL", "alice", "secret", False
+            ) is False
+
+            checks.run_command = lambda *args, **kwargs: ("execution failed", 1)
+            assert checks.gpp_passwords("10.10.10.10")["ok"] is False
+            assert checks.laps_readable(
+                "10.10.10.10", "alice", "secret", "CORP.LOCAL"
+            )["ok"] is False
+
+            attacks.run_command = lambda *args, **kwargs: ("execution failed", 1)
+            assert attacks.kerberoasting(
+                "10.10.10.10", "dc01.corp.local", "CORP.LOCAL", "alice", "secret", False
+            ) == "failed"
+
+            smb.run_command = lambda *args, **kwargs: ("execution failed", 1)
+            smb.create_users_from_nxc = lambda *args, **kwargs: False
+            assert smb.smb_enum(
+                "10.10.10.10", "dc01.corp.local", "CORP.LOCAL", "alice", "secret", False
+            ) is False
+        finally:
+            config.OUTPUT_DIR = old_output_dir
+            collection.run_command = old_collection_run
+            checks.run_command = old_checks_run
+            attacks.run_command = old_attacks_run
+            smb.run_command = old_smb_run
+            smb.create_users_from_nxc = old_create_users
+
+
+def test_main_propagates_bloodyad_failure():
+    """A non-collector module failure also exits nonzero and reaches summary."""
+    from ade import cli
+
+    old_check_dependencies = cli.check_dependencies
+    old_check_host_nmap = cli.check_host_nmap
+    old_bloodyad = cli.bloodyad
+    old_generate_summary = cli.generate_summary
+    argv_backup = sys.argv[:]
+    summary_calls = []
+
+    cli.check_dependencies = lambda: None
+    cli.check_host_nmap = lambda _target: True
+    cli.bloodyad = lambda *args, **kwargs: False
+    cli.generate_summary = lambda *args, **kwargs: summary_calls.append((args, kwargs))
+    sys.argv = [
+        "ade", "-r", "10.10.10.10", "-d", "CORP.LOCAL", "-f", "dc01.corp.local",
+        "-u", "alice", "-p", "secret", "--modules", "bloodyad,summary",
+    ]
+
+    try:
+        try:
+            cli.main()
+        except SystemExit as exc:
+            assert exc.code == 1
+        else:
+            raise AssertionError("bloodyAD failure must exit nonzero")
+    finally:
+        cli.check_dependencies = old_check_dependencies
+        cli.check_host_nmap = old_check_host_nmap
+        cli.bloodyad = old_bloodyad
+        cli.generate_summary = old_generate_summary
+        sys.argv = argv_backup
+
+    assert len(summary_calls) == 1
+    assert "bloodyAD" in summary_calls[0][1]["failure"]
+
+
 def test_certipy_writes_persistent_text_and_json_artifacts():
     """Certipy findings must be written beneath the inventoried certipy directory."""
     from ade import collection, config
@@ -2369,6 +2459,8 @@ def run_all_tests():
         test_bloodhound_uses_output_directory_and_validates_archive,
         test_bloodhound_returns_failure_after_exhausted_retries,
         test_main_propagates_bloodhound_failure,
+        test_module_functions_report_command_failures,
+        test_main_propagates_bloodyad_failure,
         test_certipy_writes_persistent_text_and_json_artifacts,
         test_bloodyad_persists_complete_writable_object_records,
         test_hosts_update_preserves_unrelated_hosts_and_aliases,
