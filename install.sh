@@ -98,6 +98,37 @@ ensure_uv() {
     fi
 }
 
+# Ensure the non-Python host probe dependency is available.
+ensure_nmap() {
+    if command -v nmap &>/dev/null; then
+        echo -e "${GREEN}✓ nmap is already installed${NC}"
+        return 0
+    fi
+
+    echo -e "${BLUE}→ Installing nmap...${NC}"
+    if command -v brew &>/dev/null; then
+        brew install nmap &>/dev/null
+    elif command -v apt &>/dev/null; then
+        sudo apt update &>/dev/null && sudo apt install -y nmap &>/dev/null
+    else
+        echo -e "${RED}✗ nmap is required, and no supported system package manager was found.${NC}"
+        return 1
+    fi
+
+    if command -v nmap &>/dev/null; then
+        echo -e "${GREEN}✓ nmap installed successfully${NC}"
+        return 0
+    fi
+
+    echo -e "${RED}✗ nmap is required but installation failed.${NC}"
+    return 1
+}
+
+if ! ensure_nmap; then
+    exit 1
+fi
+echo ""
+
 # Ensure the selected package manager is installed
 if [ "$PKG_MANAGER" = "pipx" ]; then
     ensure_pipx

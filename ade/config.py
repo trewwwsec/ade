@@ -356,7 +356,7 @@ INSTALL_COMMANDS = {
     "nmap": "sudo apt update && sudo apt install nmap -y   # For Debian/Ubuntu based systems",
     "netexec": "pipx install git+https://github.com/Pennyw0rth/NetExec",
     "certipy": "pipx install certipy-ad",
-    "bloodhound": "pipx install bloodhound-ce-python",
+    "bloodhound": "pipx install bloodhound-ce",
     "bloodyad": "pipx install bloodyAD",
     "impacket": "pipx install impacket",
 }

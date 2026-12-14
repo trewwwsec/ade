@@ -39,7 +39,7 @@ def test_config_values():
     """Test config values are set correctly."""
     print("Testing config values...")
     from ade.config import USERS_FILE, DEPENDENCIES, SECTION_ART, TAG_COLORS, __version__
-    from ade.config import AVAILABLE_MODULES
+    from ade.config import AVAILABLE_MODULES, INSTALL_COMMANDS
     
     assert USERS_FILE == "users.txt", f"USERS_FILE should be 'users.txt', got {USERS_FILE}"
     assert "nmap" in DEPENDENCIES, "nmap should be in DEPENDENCIES"
@@ -49,6 +49,7 @@ def test_config_values():
     assert "discovery" in AVAILABLE_MODULES, "discovery should be in AVAILABLE_MODULES"
     assert "kerberoast" in AVAILABLE_MODULES, "kerberoast should be in AVAILABLE_MODULES"
     assert len(AVAILABLE_MODULES) == 14, f"Should have 14 modules, got {len(AVAILABLE_MODULES)}"
+    assert INSTALL_COMMANDS["bloodhound"] == "pipx install bloodhound-ce"
     print("✓ Config values correct")
     print(f"✓ Version: {__version__}")
 
@@ -1676,6 +1677,9 @@ def test_installer_exits_nonzero_when_dependency_installation_fails():
             encoding="utf-8",
         )
         pipx.chmod(0o755)
+        nmap = bin_dir / "nmap"
+        nmap.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        nmap.chmod(0o755)
         env = os.environ.copy()
         env["PATH"] = f"{bin_dir}:{env['PATH']}"
         result = subprocess_module.run(
@@ -1689,6 +1693,33 @@ def test_installer_exits_nonzero_when_dependency_installation_fails():
         )
 
     assert result.returncode != 0
+    assert "Installation complete!" not in result.stdout
+
+
+def test_installer_fails_when_nmap_cannot_be_provided():
+    """Installer completion requires the mandatory nmap executable."""
+    import subprocess as subprocess_module
+
+    project_root = Path(__file__).resolve().parent.parent
+    with tempfile.TemporaryDirectory() as tmpdir:
+        bin_dir = Path(tmpdir)
+        pipx = bin_dir / "pipx"
+        pipx.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        pipx.chmod(0o755)
+        env = os.environ.copy()
+        env["PATH"] = f"{bin_dir}:/usr/bin:/bin"
+        result = subprocess_module.run(
+            ["bash", "install.sh"],
+            cwd=project_root,
+            input="1\n",
+            text=True,
+            capture_output=True,
+            env=env,
+            timeout=30,
+        )
+
+    assert result.returncode != 0
+    assert "nmap is required" in result.stdout
     assert "Installation complete!" not in result.stdout
 
 
@@ -1753,6 +1784,7 @@ def run_all_tests():
         test_new_kerberos_cache_replaces_staged_cache,
         test_hash_artifacts_merge_without_overwriting_prior_results,
         test_installer_exits_nonzero_when_dependency_installation_fails,
+        test_installer_fails_when_nmap_cannot_be_provided,
     ]
     
     passed = 0

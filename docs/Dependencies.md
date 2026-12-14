@@ -32,7 +32,7 @@ pipx install git+https://github.com/Pennyw0rth/NetExec
 pipx install certipy-ad
 
 # BloodHound
-pipx install bloodhound-ce-python
+pipx install bloodhound-ce
 
 # bloodyAD
 pipx install bloodyAD

@@ -56,7 +56,7 @@ cd ade
 ./install.sh
 ```
 
-This installs ADE plus [[Dependencies|all external tools]] (nxc, Certipy, Impacket, BloodHound, bloodyAD).
+This installs ADE plus [[Dependencies|all external tools]] (nmap, nxc, Certipy, Impacket, BloodHound, bloodyAD).
 
 ## Development Install
 
