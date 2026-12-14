@@ -2520,6 +2520,122 @@ def test_installer_exposes_fresh_uv_in_current_shell():
     assert configured
 
 
+def test_installer_uv_dependency_failure_propagates():
+    """uv tool installation failures prevent a successful installer exit."""
+    import subprocess as subprocess_module
+
+    project_root = Path(__file__).resolve().parent.parent
+    with tempfile.TemporaryDirectory() as tmpdir:
+        root = Path(tmpdir)
+        bin_dir = root / "bin"
+        home = root / "home"
+        tool_bin = root / "uv-tools"
+        bin_dir.mkdir()
+        home.mkdir()
+        tool_bin.mkdir()
+
+        python3 = bin_dir / "python3"
+        python3.write_text("#!/bin/sh\nprintf '3.13\\n'\n", encoding="utf-8")
+        python3.chmod(0o755)
+        nmap = bin_dir / "nmap"
+        nmap.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        nmap.chmod(0o755)
+        uv = bin_dir / "uv"
+        uv.write_text(
+            "#!/bin/sh\n"
+            "if [ \"$1\" = tool ] && [ \"$2\" = dir ]; then printf '%s\\n' \"$UV_TOOL_BIN_DIR\"; exit 0; fi\n"
+            "if [ \"$1\" = tool ] && [ \"$2\" = list ]; then exit 0; fi\n"
+            "if [ \"$1\" = tool ] && [ \"$2\" = install ]; then exit 73; fi\n"
+            "exit 0\n",
+            encoding="utf-8",
+        )
+        uv.chmod(0o755)
+        os.symlink("/usr/bin/cut", bin_dir / "cut")
+        os.symlink("/usr/bin/grep", bin_dir / "grep")
+
+        env = os.environ.copy()
+        env.update(
+            {
+                "PATH": str(bin_dir),
+                "HOME": str(home),
+                "PYTHONUSERBASE": str(root / "user-base"),
+                "UV_TOOL_BIN_DIR": str(tool_bin),
+            }
+        )
+        result = subprocess_module.run(
+            ["/bin/bash", "install.sh"],
+            cwd=project_root,
+            input="2\n",
+            text=True,
+            capture_output=True,
+            env=env,
+            timeout=30,
+        )
+
+    assert result.returncode != 0
+    assert "Installation complete!" not in result.stdout
+
+
+def test_installer_uv_uses_python_313_on_python_314():
+    """uv installs every tool with Python 3.13 when the host is Python 3.14."""
+    import subprocess as subprocess_module
+
+    project_root = Path(__file__).resolve().parent.parent
+    with tempfile.TemporaryDirectory() as tmpdir:
+        root = Path(tmpdir)
+        bin_dir = root / "bin"
+        home = root / "home"
+        tool_bin = root / "uv-tools"
+        log_path = root / "uv-installs.log"
+        bin_dir.mkdir()
+        home.mkdir()
+        tool_bin.mkdir()
+
+        python3 = bin_dir / "python3"
+        python3.write_text("#!/bin/sh\nprintf '3.14\\n'\n", encoding="utf-8")
+        python3.chmod(0o755)
+        nmap = bin_dir / "nmap"
+        nmap.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        nmap.chmod(0o755)
+        uv = bin_dir / "uv"
+        uv.write_text(
+            "#!/bin/sh\n"
+            "if [ \"$1\" = tool ] && [ \"$2\" = dir ]; then printf '%s\\n' \"$UV_TOOL_BIN_DIR\"; exit 0; fi\n"
+            "if [ \"$1\" = tool ] && [ \"$2\" = list ]; then exit 0; fi\n"
+            "if [ \"$1\" = tool ] && [ \"$2\" = install ]; then printf '%s\\n' \"$*\" >> \"$UV_INSTALL_LOG\"; exit 0; fi\n"
+            "exit 0\n",
+            encoding="utf-8",
+        )
+        uv.chmod(0o755)
+        os.symlink("/usr/bin/cut", bin_dir / "cut")
+        os.symlink("/usr/bin/grep", bin_dir / "grep")
+
+        env = os.environ.copy()
+        env.update(
+            {
+                "PATH": str(bin_dir),
+                "HOME": str(home),
+                "PYTHONUSERBASE": str(root / "user-base"),
+                "UV_TOOL_BIN_DIR": str(tool_bin),
+                "UV_INSTALL_LOG": str(log_path),
+            }
+        )
+        result = subprocess_module.run(
+            ["/bin/bash", "install.sh"],
+            cwd=project_root,
+            input="2\n",
+            text=True,
+            capture_output=True,
+            env=env,
+            timeout=30,
+        )
+        installs = log_path.read_text(encoding="utf-8").splitlines()
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert len(installs) == 6
+    assert all("--python 3.13" in line for line in installs)
+
+
 def run_all_tests():
     """Run all tests."""
     print("=" * 60)
@@ -2603,6 +2719,8 @@ def run_all_tests():
         test_installer_configures_existing_pipx_application_path,
         test_installer_configures_existing_uv_tool_path,
         test_installer_exposes_fresh_uv_in_current_shell,
+        test_installer_uv_dependency_failure_propagates,
+        test_installer_uv_uses_python_313_on_python_314,
     ]
     
     passed = 0

@@ -41,6 +41,16 @@ pipx install bloodyAD
 pipx install impacket
 ```
 
+Equivalent isolated installs with uv:
+
+```bash
+uv tool install --link-mode copy git+https://github.com/Pennyw0rth/NetExec
+uv tool install --link-mode copy certipy-ad
+uv tool install --link-mode copy bloodhound-ce
+uv tool install --link-mode copy bloodyAD
+uv tool install --link-mode copy impacket
+```
+
 Or use the helper: `./install.sh` — see [[Installation]].
 
 ## Module Dependency Map

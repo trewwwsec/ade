@@ -58,6 +58,11 @@ cd ade
 
 This installs ADE plus [[Dependencies|all external tools]] (nmap, nxc, Certipy, Impacket, BloodHound, bloodyAD).
 
+The helper prompts for either `pipx` or `uv`. Both paths install the same tool
+set and expose their application directories in the current installer shell.
+The uv path respects `UV_INSTALL_DIR` and `UV_TOOL_BIN_DIR`; on Python 3.14+
+it installs tools with Python 3.13 for dependency compatibility.
+
 ## Development Install
 
 ```bash
