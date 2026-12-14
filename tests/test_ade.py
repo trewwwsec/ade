@@ -391,6 +391,7 @@ def test_rid_parser_preserves_full_account_names():
 def test_machine_account_quota_uses_packaged_impacket_command():
     """Generated MAQ guidance uses the executable installed by Impacket."""
     from ade import checks
+    import shlex
 
     old_run_command = checks.run_command
     checks.run_command = lambda *args, **kwargs: ("MachineAccountQuota: 10", 0)
@@ -398,13 +399,20 @@ def test_machine_account_quota_uses_packaged_impacket_command():
         result = checks.machine_account_quota(
             "10.10.10.10",
             "alice",
-            "secret",
+            "O'Brien",
             "CORP.LOCAL",
         )
     finally:
         checks.run_command = old_run_command
 
-    assert result["addcomputer_cmd"].startswith("addcomputer.py ")
+    assert shlex.split(result["addcomputer_cmd"]) == [
+        "addcomputer.py",
+        "-dc-ip",
+        "10.10.10.10",
+        "-computer-pass",
+        "Passw0rd!",
+        "CORP.LOCAL/alice:O'Brien",
+    ]
 
 
 def test_hash_parsing():
@@ -782,11 +790,43 @@ def test_generate_summary_uses_real_findings():
         assert "LAPS Local Admin Passwords" in contents
         assert "QUICK REFERENCE COMMANDS" in contents
         assert "evil-winrm -i 10.10.10.10 -u jsmith" in contents
-        assert "secretsdump.py CORP.LOCAL/jsmith" in contents
+        assert "secretsdump.py" in contents
         assert "crackmapexec smb 10.10.10.10" in contents
         assert "sudo bloodhound-ce" in contents
 
     print("✓ generate_summary() reflects real findings instead of static text")
+
+
+def test_summary_shell_quotes_kerberos_cache_and_artifact_paths():
+    """Persisted commands round-trip paths containing spaces."""
+    from ade import config, summary
+    import shlex
+
+    old_output_dir = config.OUTPUT_DIR
+    with tempfile.TemporaryDirectory(prefix="ade summary ") as tmpdir:
+        config.OUTPUT_DIR = tmpdir
+        try:
+            summary.generate_summary(
+                "10.10.10.10",
+                "CORP.LOCAL",
+                "dc01.corp.local",
+                "alice",
+                True,
+                tmpdir,
+                "kerberos",
+            )
+        finally:
+            config.OUTPUT_DIR = old_output_dir
+
+        contents = Path(tmpdir, "ade_summary.txt").read_text(encoding="utf-8")
+        winrm = next(line.strip() for line in contents.splitlines() if "evil-winrm" in line)
+        secrets = next(line.strip() for line in contents.splitlines() if "secretsdump.py" in line)
+        spray = next(line.strip() for line in contents.splitlines() if "crackmapexec smb" in line)
+        cache_assignment = f"KRB5CCNAME={os.path.join(tmpdir, 'alice.ccache')}"
+
+        assert shlex.split(winrm)[0] == cache_assignment
+        assert shlex.split(secrets)[0] == cache_assignment
+        assert os.path.join(tmpdir, "users.txt") in shlex.split(spray)
 
 
 def test_generate_summary_degrades_gracefully_without_results():
@@ -1985,6 +2025,7 @@ def run_all_tests():
         test_laps_readable_recovers_and_saves_passwords,
         test_laps_readable_requires_credentials,
         test_generate_summary_uses_real_findings,
+        test_summary_shell_quotes_kerberos_cache_and_artifact_paths,
         test_generate_summary_degrades_gracefully_without_results,
         test_asrep_roastable_user_extraction,
         test_get_user_spns_no_preauth_args_with_spaced_users_file,

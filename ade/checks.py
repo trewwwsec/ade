@@ -6,6 +6,7 @@ GPP/LAPS credential recovery, and other exam-critical misconfigurations.
 
 import ast
 import json
+import shlex
 import re
 
 from termcolor import colored
@@ -131,7 +132,16 @@ def machine_account_quota(r: str, u: str, p: str, d: str, k: bool = False) -> di
                 )
                 return {"quota": quota, "addcomputer_cmd": None}
             else:
-                addcomputer_cmd = f"addcomputer.py -dc-ip {r} -computer-pass 'Passw0rd!' '{d}/{u}:{p}'"
+                addcomputer_cmd = shlex.join(
+                    [
+                        "addcomputer.py",
+                        "-dc-ip",
+                        r,
+                        "-computer-pass",
+                        "Passw0rd!",
+                        f"{d}/{u}:{p}",
+                    ]
+                )
                 print_status(
                     colored(
                         f"[+] MachineAccountQuota = {quota} — you CAN add machine accounts!",
