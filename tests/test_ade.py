@@ -33,7 +33,6 @@ def test_imports():
     from ade.attacks import user_spraying, kerberoasting, try_user_file, save_hashes
     from ade.collection import bloodhound, bloodyad, adcs_certipy
     print("✓ All imports successful")
-    return True
 
 
 def test_config_values():
@@ -52,7 +51,6 @@ def test_config_values():
     assert len(AVAILABLE_MODULES) == 14, f"Should have 14 modules, got {len(AVAILABLE_MODULES)}"
     print("✓ Config values correct")
     print(f"✓ Version: {__version__}")
-    return True
 
 
 def test_uv_install_config():
@@ -66,7 +64,6 @@ def test_uv_install_config():
     assert 'link-mode = "copy"' in content, "Expected uv pip installs to force link-mode = copy"
 
     print("✓ uv install config is present")
-    return True
 
 
 def test_line_matches():
@@ -87,7 +84,6 @@ def test_line_matches():
     assert line_matches("") == False, "Should not match empty string"
     
     print("✓ line_matches() works correctly")
-    return True
 
 
 def test_print_functions():
@@ -104,7 +100,6 @@ def test_print_functions():
     print_header("Test Header")
     
     print("✓ print_status() and print_header() work correctly")
-    return True
 
 
 def test_cli_help():
@@ -138,7 +133,6 @@ def test_cli_help():
     assert args2.skip == "bloodhound,adcs"
     
     print("✓ CLI argument parsing works correctly")
-    return True
 
 
 def test_update_users_file():
@@ -167,7 +161,6 @@ def test_update_users_file():
     finally:
         os.unlink(temp_file)
     
-    return True
 
 
 def test_debug_mode():
@@ -200,7 +193,6 @@ def test_debug_mode():
     config.DEBUG_LOG_FILE = None
     config.OUTPUT_DIR = old_output_dir
     print("✓ Debug mode configuration works correctly")
-    return True
 
 
 def test_get_output_path():
@@ -223,7 +215,6 @@ def test_get_output_path():
     # Restore
     config.OUTPUT_DIR = old_output_dir
     print("✓ get_output_path() works correctly")
-    return True
 
 
 def test_output_dir_creation():
@@ -249,7 +240,6 @@ def test_output_dir_creation():
         config.OUTPUT_DIR = None
 
     print("✓ Output directory is resolved lazily")
-    return True
 
 
 def test_module_enabled():
@@ -283,7 +273,6 @@ def test_module_enabled():
     # Restore
     config.ENABLED_MODULES = old_enabled
     print("✓ module_enabled() works correctly")
-    return True
 
 
 def test_setup_modules_exact_selection():
@@ -303,7 +292,6 @@ def test_setup_modules_exact_selection():
         config.ENABLED_MODULES = old_enabled
 
     print("✓ --modules uses exact selection")
-    return True
 
 
 def test_setup_modules_skip_selection():
@@ -325,7 +313,6 @@ def test_setup_modules_skip_selection():
         config.ENABLED_MODULES = old_enabled
 
     print("✓ --skip selection works correctly")
-    return True
 
 
 def test_module_prerequisite_detection():
@@ -348,7 +335,6 @@ def test_module_prerequisite_detection():
     assert missing_laps == ["credentials", "domain"], f"Unexpected laps requirements: {missing_laps}"
 
     print("✓ Module prerequisites are reported correctly")
-    return True
 
 
 def test_hash_parsing():
@@ -415,7 +401,6 @@ $krb5tgs$23$*websvc$CORP.LOCAL$HTTP/web.corp.local*$deadbeef...tgshash
         config.OUTPUT_DIR = old_output_dir
     
     print("✓ Hash parsing works correctly")
-    return True
 
 
 def test_asrep_roastable_user_extraction():
@@ -435,7 +420,6 @@ not a hash
     assert _extract_asrep_roastable_users(None) == []
 
     print("✓ AS-REP roastable usernames are extracted correctly")
-    return True
 
 
 def test_get_user_spns_no_preauth_args_with_spaced_users_file():
@@ -460,7 +444,6 @@ def test_get_user_spns_no_preauth_args_with_spaced_users_file():
     ]
 
     print("✓ no-preauth GetUserSPNs.py argv construction is correct")
-    return True
 
 
 def test_asrep_roastable_users_request_spns_without_auth():
@@ -512,7 +495,6 @@ def test_asrep_roastable_users_request_spns_without_auth():
     assert "without authentication" in title
 
     print("✓ AS-REP roastable users request SPNs without authentication")
-    return True
 
 
 def test_asrep_spn_request_skips_without_fqdn():
@@ -538,7 +520,6 @@ def test_asrep_spn_request_skips_without_fqdn():
     assert calls == [], "GetUserSPNs.py should not run without FQDN"
 
     print("✓ no-auth SPN requests skip without FQDN")
-    return True
 
 
 def test_gpp_passwords_recovers_and_saves_credentials():
@@ -590,7 +571,6 @@ def test_gpp_passwords_recovers_and_saves_credentials():
     assert any("-M" in cmd and "gpp_autologin" in cmd for cmd, _t, _k in calls)
 
     print("✓ GPP passwords are recovered, parsed, and saved")
-    return True
 
 
 def test_gpp_passwords_no_findings():
@@ -609,7 +589,6 @@ def test_gpp_passwords_no_findings():
     assert result == {"found": False, "count": 0, "path": None}
 
     print("✓ GPP passwords cleanly reports no findings")
-    return True
 
 
 def test_laps_readable_recovers_and_saves_passwords():
@@ -659,7 +638,6 @@ def test_laps_readable_recovers_and_saves_passwords():
     assert "-M" in cmd and "laps" in cmd
 
     print("✓ LAPS passwords are recovered, parsed, and saved")
-    return True
 
 
 def test_laps_readable_requires_credentials():
@@ -680,7 +658,6 @@ def test_laps_readable_requires_credentials():
     assert calls == [], "LAPS module should not run without credentials"
 
     print("✓ LAPS check requires credentials")
-    return True
 
 
 def test_generate_summary_uses_real_findings():
@@ -729,7 +706,6 @@ def test_generate_summary_uses_real_findings():
         assert "LAPS Local Admin Passwords" in contents
 
     print("✓ generate_summary() reflects real findings instead of static text")
-    return True
 
 
 def test_generate_summary_degrades_gracefully_without_results():
@@ -757,7 +733,6 @@ def test_generate_summary_degrades_gracefully_without_results():
         assert "Lockout Caution" not in printed
 
     print("✓ generate_summary() degrades gracefully without check results")
-    return True
 
 
 def test_init_debug_log_creates_output_dir_on_first_write():
@@ -785,7 +760,6 @@ def test_init_debug_log_creates_output_dir_on_first_write():
     config.OUTPUT_DIR = old_output_dir
     config.DEBUG_LOG_FILE = old_debug_log
     print("✓ Debug log creation lazily creates output dir")
-    return True
 
 
 def test_main_host_failure_does_not_create_output_dir():
@@ -820,7 +794,6 @@ def test_main_host_failure_does_not_create_output_dir():
         assert not os.path.exists(output_dir), "Startup failure should not create the output directory"
 
     print("✓ Startup failure leaves no empty output dir behind")
-    return True
 
 
 def test_main_resets_runtime_state_between_runs():
@@ -916,7 +889,6 @@ def test_main_resets_runtime_state_between_runs():
             os.environ["KRB5CCNAME"] = old_krb5ccname
 
     print("✓ Repeated main() calls reset runtime state")
-    return True
 
 
 def test_user_spraying_uses_argv_for_output_dir_with_spaces():
@@ -959,7 +931,6 @@ def test_user_spraying_uses_argv_for_output_dir_with_spaces():
     assert " " in captured["cmd"][users_idx], "Test requires a spaced path"
     assert captured["kwargs"].get("capture_output") is True, "AS-REP call should capture output"
     print("✓ user_spraying() safely handles spaced output dirs")
-    return True
 
 
 def test_smb_enum_uses_ccache_found_in_cwd_and_copies_to_output_dir():
@@ -1011,7 +982,6 @@ def test_smb_enum_uses_ccache_found_in_cwd_and_copies_to_output_dir():
                 os.environ["KRB5CCNAME"] = old_krb5ccname
 
     print("✓ smb_enum() handles ccache staging correctly")
-    return True
 
 
 def test_host_check_handles_sudo_permission_error():
@@ -1047,7 +1017,6 @@ def test_host_check_handles_sudo_permission_error():
         host.subprocess.run = original_run
 
     print("✓ check_host_nmap() handles sudo PermissionError correctly")
-    return True
 
 
 def test_wait_for_host_succeeds_after_retries():
@@ -1075,7 +1044,6 @@ def test_wait_for_host_succeeds_after_retries():
         host.time.sleep = old_sleep
 
     print("✓ wait_for_host() succeeds after retries within budget")
-    return True
 
 
 def test_wait_for_host_times_out():
@@ -1111,7 +1079,6 @@ def test_wait_for_host_times_out():
         host.time.time = old_time
 
     print("✓ wait_for_host() stops once the time budget is exhausted")
-    return True
 
 
 def test_run_command_timeout_retries_and_reports():
@@ -1144,7 +1111,6 @@ def test_run_command_timeout_retries_and_reports():
         config.DEBUG = old_debug
 
     print("✓ run_command() handles subprocess timeouts cleanly")
-    return True
 
 
 def test_run_command_filters_raw_output_by_default():
@@ -1177,7 +1143,6 @@ def test_run_command_filters_raw_output_by_default():
     assert "STATUS_LOGON_FAILURE" not in output, "Failure chatter should be hidden by default"
     assert "$ demo" not in output, "Raw command should be hidden by default"
     print("✓ run_command() hides noisy raw output by default")
-    return True
 
 
 def test_run_command_exception_clears_result_on_retry():
@@ -1216,7 +1181,6 @@ def test_run_command_exception_clears_result_on_retry():
         config.DEBUG = old_debug
 
     print("✓ run_command() clears result on exception retry")
-    return True
 
 
 def test_run_command_shows_raw_output_in_verbose_mode():
@@ -1246,7 +1210,6 @@ def test_run_command_shows_raw_output_in_verbose_mode():
     assert "$ demo" in output, "Verbose mode should show the raw command"
     assert "STATUS_LOGON_FAILURE" in output, "Verbose mode should show full raw output"
     print("✓ run_command() preserves raw output in verbose mode")
-    return True
 
 
 def test_supplied_unverified_credentials_never_fall_through_to_spraying():
