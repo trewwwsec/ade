@@ -5,6 +5,7 @@ SMB enumeration for ADE.
 
 import os
 import shutil
+import tempfile
 import time
 
 from termcolor import colored
@@ -14,14 +15,13 @@ from .utils import print_status, print_header, run_command
 from .users import create_users_from_nxc
 
 
-def _find_or_stage_ccache(username: str) -> str | None:
+def _find_or_stage_ccache(username: str, source_path: str | None = None) -> str | None:
     """
-    Locate the Kerberos cache where Impacket created it.
+    Stage a specific Kerberos cache in the configured output directory.
 
-    If an output directory is configured, copy the cache there for operator
-    convenience while preserving the original file as the authoritative source.
+    When source_path is omitted, use the historical CWD location.
     """
-    source_path = os.path.abspath(f"{username}.ccache")
+    source_path = os.path.abspath(source_path or f"{username}.ccache")
     routed_path = os.path.abspath(get_output_path(f"{username}.ccache"))
 
     if not os.path.exists(source_path):
@@ -36,7 +36,7 @@ def _find_or_stage_ccache(username: str) -> str | None:
         return routed_path
     except Exception as e:
         print_status(f"[!] Failed to copy Kerberos cache into output dir: {e}")
-        return source_path
+        return None
 
 
 def smb_enum(r: str, f: str, d: str, u: str, p: str, k: bool) -> None:
@@ -69,27 +69,28 @@ def smb_enum(r: str, f: str, d: str, u: str, p: str, k: bool) -> None:
         if k and f and d:
             ccache_file = os.path.abspath(get_output_path(f"{u}.ccache"))
 
-            # Get Kerberos TGT first. A failed acquisition must never reuse a
-            # previously staged cache.
-            _, tgt_return_code = run_command(
-                ["getTGT.py", f"{d}/{u}:{p}", "-k", "-dc-ip", r],
-                "Get Kerberos TGT with getTGT.py",
-                timeout=60,
-            )
-
-            max_wait = 5
-            wait_interval = 0.5
-            elapsed = 0
+            # Acquire into an isolated directory so an old CWD cache can never
+            # satisfy this invocation, even when getTGT.py exits zero on error.
             active_ccache = None
-            if tgt_return_code == 0:
-                while active_ccache is None and elapsed < max_wait:
-                    active_ccache = _find_or_stage_ccache(u)
-                    if active_ccache is not None:
-                        break
-                    time.sleep(wait_interval)
-                    elapsed += wait_interval
-            else:
-                print_status("[-] Kerberos TGT acquisition failed; refusing to reuse a staged cache.")
+            with tempfile.TemporaryDirectory(prefix="ade-tgt-") as acquisition_dir:
+                output, tgt_return_code = run_command(
+                    ["getTGT.py", f"{d}/{u}:{p}", "-k", "-dc-ip", r],
+                    "Get Kerberos TGT with getTGT.py",
+                    timeout=60,
+                    cwd=acquisition_dir,
+                )
+                acquired_cache = os.path.join(acquisition_dir, f"{u}.ccache")
+                if tgt_return_code == 0 and os.path.isfile(acquired_cache):
+                    active_ccache = _find_or_stage_ccache(
+                        u,
+                        source_path=acquired_cache,
+                    )
+                else:
+                    detail = output.strip().splitlines()[-1] if output and output.strip() else "no cache produced"
+                    print_status(
+                        f"[-] Kerberos TGT acquisition failed ({detail}); "
+                        "refusing to reuse any existing cache."
+                    )
             
             if active_ccache is not None:
                 os.environ["KRB5CCNAME"] = active_ccache
@@ -111,7 +112,7 @@ def smb_enum(r: str, f: str, d: str, u: str, p: str, k: bool) -> None:
                 print_status("[*] Kerberos ticket is now active for this script's remaining commands.")
                 print_status("[*] To use manually in your shell, run the command shown above.")
             else:
-                print_status(f"[-] ERROR: Kerberos ticket file '{ccache_file}' not found after getTGT.py (waited {max_wait}s).")
+                print_status(f"[-] ERROR: no newly acquired Kerberos ticket was staged at '{ccache_file}'.")
             
             # Always try to refresh/merge usernames from RID brute (merge only adds new users)
             print_status(f"\n[*] Ensuring {USERS_FILE} is up-to-date via nxc RID-brute (may merge new names).")

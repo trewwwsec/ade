@@ -10,13 +10,18 @@ import time
 from .utils import print_status, print_header, run_command
 
 
-def check_host_nmap(r: str, use_pn_fallback: bool = True) -> bool:
+def check_host_nmap(
+    r: str,
+    use_pn_fallback: bool = True,
+    timeout: float = 10.0,
+) -> bool:
     """
     Check if target host is active using nmap and ping.
     
     Args:
         r: Target IP address
         use_pn_fallback: Currently unused (kept for compatibility)
+        timeout: Maximum total seconds for all probes.
     
     Returns:
         bool: True if host is up, False otherwise
@@ -26,20 +31,31 @@ def check_host_nmap(r: str, use_pn_fallback: bool = True) -> bool:
         2. Fallback to direct ping if nmap doesn't confirm
     """
     print_header(f"Checking if host {r} is active with nmap")
+    deadline = time.time() + max(timeout, 0)
+
 
     def run_nmap(args):
-        """Run nmap command safely and return output (or empty string on failure)."""
+        """Run nmap within the shared probe deadline."""
+        remaining = deadline - time.time()
+        if remaining <= 0:
+            return ""
         try:
-            result = subprocess.run(args, capture_output=True, text=True, check=False)
+            result = subprocess.run(
+                args,
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=remaining,
+            )
             return (result.stdout or "").strip()
-        except (FileNotFoundError, PermissionError) as e:
+        except (FileNotFoundError, PermissionError, subprocess.TimeoutExpired) as e:
             print_status(f"[!] Unable to run '{' '.join(args)}': {e}")
             return ""
 
     # Prefer non-sudo nmap so non-interactive runs don't crash when sudo is unavailable.
     nmap_commands = [
         ["nmap", "-PE", "-sn", "-n", r],
-        ["sudo", "nmap", "-PE", "-sn", "-n", r],
+        ["sudo", "-n", "nmap", "-PE", "-sn", "-n", r],
     ]
 
     for command in nmap_commands:
@@ -48,13 +64,22 @@ def check_host_nmap(r: str, use_pn_fallback: bool = True) -> bool:
             print_status(f"[+] Host {r} is active (nmap confirmed).")
             return True
 
-    # Ping fallback
+    # Ping fallback uses only the deadline remaining after nmap probes.
+    remaining = deadline - time.time()
+    if remaining <= 0:
+        return False
     try:
-        ping = subprocess.run(["ping", "-c", "1", "-W", "2", r], capture_output=True, text=True, check=False)
+        ping = subprocess.run(
+            ["ping", "-c", "1", "-W", "2", r],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=remaining,
+        )
         if "1 received" in ping.stdout or "bytes from" in ping.stdout:
             print_status(f"[+] Host {r} is active (confirmed via ping fallback).")
             return True
-    except (FileNotFoundError, PermissionError) as e:
+    except (FileNotFoundError, PermissionError, subprocess.TimeoutExpired) as e:
         print_status(f"[!] Unable to run ping fallback: {e}")
 
     return False
@@ -77,15 +102,22 @@ def wait_for_host(r: str, max_wait_seconds: int, poll_interval: int = 15) -> boo
         bool: True if the host became active within the time budget, False otherwise
     """
     start = time.time()
+    deadline = start + max_wait_seconds
 
     while True:
-        if check_host_nmap(r):
-            return True
-
-        elapsed = time.time() - start
-        remaining = max_wait_seconds - elapsed
+        remaining = deadline - time.time()
         if remaining <= 0:
             return False
+
+        host_up = check_host_nmap(r, timeout=remaining)
+        now = time.time()
+        if now > deadline:
+            return False
+        if host_up:
+            return True
+
+        elapsed = now - start
+        remaining = deadline - now
 
         sleep_for = min(poll_interval, remaining)
         print_status(

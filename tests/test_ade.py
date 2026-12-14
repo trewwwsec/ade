@@ -933,8 +933,8 @@ def test_user_spraying_uses_argv_for_output_dir_with_spaces():
     print("✓ user_spraying() safely handles spaced output dirs")
 
 
-def test_smb_enum_uses_ccache_found_in_cwd_and_copies_to_output_dir():
-    """Test Kerberos SMB flow finds Impacket cache in CWD and stages it under OUTPUT_DIR."""
+def test_smb_enum_stages_newly_acquired_cache():
+    """Test Kerberos SMB flow stages the cache created by this acquisition."""
     print("Testing smb_enum() ccache handling with output dir...")
     from ade import config, smb
 
@@ -955,7 +955,12 @@ def test_smb_enum_uses_ccache_found_in_cwd_and_copies_to_output_dir():
             def fake_run_command(cmd, title, **kwargs):
                 calls.append((cmd, title, kwargs))
                 if isinstance(cmd, list) and cmd and cmd[0] == "getTGT.py":
-                    with open("alice.ccache", "w", encoding="utf-8") as f:
+                    acquisition_dir = kwargs["cwd"]
+                    with open(
+                        os.path.join(acquisition_dir, "alice.ccache"),
+                        "w",
+                        encoding="utf-8",
+                    ) as f:
                         f.write("ticket")
                 return ("", 0)
 
@@ -966,10 +971,10 @@ def test_smb_enum_uses_ccache_found_in_cwd_and_copies_to_output_dir():
             smb.smb_enum("10.10.10.10", "dc01.corp.local", "CORP.LOCAL", "alice", "pass", True)
 
             routed_ccache = os.path.join(output_dir, "alice.ccache")
-            assert os.path.exists("alice.ccache"), "Original cache should still exist in CWD"
             assert os.path.exists(routed_ccache), "Cache should be copied into OUTPUT_DIR"
-            assert os.environ.get("KRB5CCNAME") == os.path.abspath(routed_ccache), "KRB5CCNAME should point at staged cache"
-            assert any(cmd[0][0] == "getTGT.py" for cmd in calls if isinstance(cmd[0], list)), "Expected getTGT.py invocation"
+            assert os.environ.get("KRB5CCNAME") == os.path.abspath(routed_ccache)
+            tgt_call = next(call for call in calls if call[0][0] == "getTGT.py")
+            assert tgt_call[2]["cwd"] != tmpdir, "Ticket acquisition must use an isolated directory"
         finally:
             os.chdir(previous_cwd)
             config.OUTPUT_DIR = old_output_dir
@@ -982,6 +987,62 @@ def test_smb_enum_uses_ccache_found_in_cwd_and_copies_to_output_dir():
                 os.environ["KRB5CCNAME"] = old_krb5ccname
 
     print("✓ smb_enum() handles ccache staging correctly")
+
+
+def test_smb_enum_rejects_stale_cache_after_failed_acquisition():
+    """A zero-exit getTGT error must not activate a pre-existing cache."""
+    from ade import config, smb
+
+    old_output_dir = config.OUTPUT_DIR
+    old_run_command = smb.run_command
+    old_print_header = smb.print_header
+    old_create_users = smb.create_users_from_nxc
+    old_krb5ccname = os.environ.get("KRB5CCNAME")
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        previous_cwd = os.getcwd()
+        os.chdir(tmpdir)
+        try:
+            config.OUTPUT_DIR = os.path.join(tmpdir, "loot")
+            Path("alice.ccache").write_text("stale", encoding="utf-8")
+            calls = []
+
+            def fake_run_command(cmd, title, **kwargs):
+                calls.append((cmd, title, kwargs))
+                if cmd[0] == "getTGT.py":
+                    return ("KDC_ERR_PREAUTH_FAILED", 0)
+                return ("", 0)
+
+            smb.run_command = fake_run_command
+            smb.print_header = lambda *_args, **_kwargs: None
+            smb.create_users_from_nxc = lambda *args, **kwargs: True
+            os.environ.pop("KRB5CCNAME", None)
+
+            smb.smb_enum(
+                "10.10.10.10",
+                "dc01.corp.local",
+                "CORP.LOCAL",
+                "alice",
+                "wrong",
+                True,
+            )
+
+            assert "KRB5CCNAME" not in os.environ
+            assert not any(
+                cmd[0] == "nxc" and "-k" in cmd
+                for cmd, _title, _kwargs in calls
+            )
+            assert not Path(config.OUTPUT_DIR, "alice.ccache").exists()
+        finally:
+            os.chdir(previous_cwd)
+            config.OUTPUT_DIR = old_output_dir
+            smb.run_command = old_run_command
+            smb.print_header = old_print_header
+            smb.create_users_from_nxc = old_create_users
+            if old_krb5ccname is None:
+                os.environ.pop("KRB5CCNAME", None)
+            else:
+                os.environ["KRB5CCNAME"] = old_krb5ccname
 
 
 def test_host_check_handles_sudo_permission_error():
@@ -997,8 +1058,8 @@ def test_host_check_handles_sudo_permission_error():
             self.stdout = stdout
             self.stderr = ""
 
-    def fake_run(args, capture_output=True, text=True, check=False):
-        calls.append(args)
+    def fake_run(args, capture_output=True, text=True, check=False, timeout=None):
+        calls.append((args, timeout))
         if args and args[0] == "sudo":
             raise PermissionError(1, "Operation not permitted", "sudo")
         if args and args[0] == "nmap":
@@ -1012,7 +1073,8 @@ def test_host_check_handles_sudo_permission_error():
     try:
         ok = host.check_host_nmap("127.0.0.1")
         assert ok is True, "Host check should succeed via ping fallback without crashing"
-        assert any(cmd and cmd[0] == "sudo" for cmd in calls), "Expected sudo nmap attempt"
+        assert any(cmd[:2] == ["sudo", "-n"] for cmd, _timeout in calls)
+        assert all(timeout is not None for _cmd, timeout in calls)
     finally:
         host.subprocess.run = original_run
 
@@ -1028,8 +1090,9 @@ def test_wait_for_host_succeeds_after_retries():
     old_sleep = host.time.sleep
     calls = [0]
 
-    def fake_check_host_nmap(_r):
+    def fake_check_host_nmap(_r, timeout=None):
         calls[0] += 1
+        assert timeout is not None and timeout <= 300
         return calls[0] >= 3
 
     host.check_host_nmap = fake_check_host_nmap
@@ -1061,8 +1124,9 @@ def test_wait_for_host_times_out():
     def fake_time():
         return fake_clock[0]
 
-    def fake_check_host_nmap(_r):
+    def fake_check_host_nmap(_r, timeout=None):
         calls[0] += 1
+        assert timeout is not None
         fake_clock[0] += 20
         return False
 
@@ -1079,6 +1143,31 @@ def test_wait_for_host_times_out():
         host.time.time = old_time
 
     print("✓ wait_for_host() stops once the time budget is exhausted")
+
+
+def test_wait_for_host_rejects_success_after_deadline():
+    """A probe that finishes after the deadline cannot report success."""
+    from ade import host
+
+    old_check_host_nmap = host.check_host_nmap
+    old_time = host.time.time
+    fake_clock = [1000.0]
+
+    def fake_time():
+        return fake_clock[0]
+
+    def late_success(_r, timeout=None):
+        assert timeout == 1
+        fake_clock[0] += 2
+        return True
+
+    host.check_host_nmap = late_success
+    host.time.time = fake_time
+    try:
+        assert host.wait_for_host("10.10.10.10", max_wait_seconds=1) is False
+    finally:
+        host.check_host_nmap = old_check_host_nmap
+        host.time.time = old_time
 
 
 def test_run_command_timeout_retries_and_reports():
@@ -1633,10 +1722,12 @@ def run_all_tests():
         test_main_host_failure_does_not_create_output_dir,
         test_main_resets_runtime_state_between_runs,
         test_user_spraying_uses_argv_for_output_dir_with_spaces,
-        test_smb_enum_uses_ccache_found_in_cwd_and_copies_to_output_dir,
+        test_smb_enum_stages_newly_acquired_cache,
+        test_smb_enum_rejects_stale_cache_after_failed_acquisition,
         test_host_check_handles_sudo_permission_error,
         test_wait_for_host_succeeds_after_retries,
         test_wait_for_host_times_out,
+        test_wait_for_host_rejects_success_after_deadline,
         test_run_command_timeout_retries_and_reports,
         test_run_command_filters_raw_output_by_default,
         test_run_command_shows_raw_output_in_verbose_mode,
