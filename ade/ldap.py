@@ -10,8 +10,9 @@ from .utils import print_status, print_header, run_command
 from .users import update_users_file
 
 
+_LDAP_OBJECT = re.compile(r"Response for object:\s*", re.IGNORECASE)
 _LDAP_ATTRIBUTE = re.compile(
-    r"\b(?P<name>dn|sAMAccountName|description):\s*(?P<value>.*)$",
+    r"\b(?P<name>dn|sAMAccountName|description)(?::\s*|\s{2,})(?P<value>.*)$",
     re.IGNORECASE,
 )
 
@@ -33,6 +34,9 @@ def _parse_ldap_user_records(output: str) -> list[dict[str, str]]:
         current = {}
 
     for line in output.splitlines():
+        if _LDAP_OBJECT.search(line):
+            flush()
+            continue
         match = _LDAP_ATTRIBUTE.search(line)
         if not match:
             continue

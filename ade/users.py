@@ -129,6 +129,31 @@ def update_users_file(new_unique: list, users_file: str, print_status_func) -> N
         print_status_func(f"[-] Error ensuring lowercase entries in {users_file}: {e}")
 
 
+def _parse_rid_users(output: str) -> list[str]:
+    """Return case-preserved RID usernames, including embedded spaces."""
+    candidates = []
+    for line in (output or "").splitlines():
+        if "SidTypeUser" not in line:
+            continue
+        match = re.search(r"\\([^\\\r\n]+?)\s+\(SidTypeUser\)", line)
+        if match:
+            candidates.append(match.group(1).rstrip())
+            continue
+        if "\\" in line:
+            username = line.rsplit("\\", 1)[-1].split("(SidTypeUser)", 1)[0].strip()
+            if username:
+                candidates.append(username)
+
+    seen = set()
+    unique = []
+    for username in candidates:
+        key = username.casefold()
+        if key not in seen:
+            seen.add(key)
+            unique.append(username)
+    return unique
+
+
 def create_users_from_nxc(
     r: str,
     users_file: str = USERS_FILE,
@@ -167,38 +192,6 @@ def create_users_from_nxc(
         debug_log = get_output_path("nxc_rid_debug.log")
     abs_users = os.path.abspath(users_file)
 
-    def parse_users(output):
-        """Return a case-preserved, deduped list of usernames parsed from output."""
-        candidates = []
-        for line in (output or "").splitlines():
-            if "SidTypeUser" not in line:
-                continue
-            # primary pattern: backslash then username then space + (SidTypeUser)
-            m = re.search(r'\\([^\s\\(]+)\s*\(SidTypeUser\)', line)
-            if m:
-                candidates.append(m.group(1))
-                continue
-            # fallback: any token after last backslash
-            if "\\" in line:
-                part = line.rsplit("\\", 1)[-1].strip()
-                if part:
-                    candidates.append(part.split(None, 1)[0])
-                    continue
-            # final fallback: id: domain\user
-            m2 = re.search(r'^\s*\d+:\s*[^\\\s]*\\([^\s(]+)', line)
-            if m2:
-                candidates.append(m2.group(1))
-
-        # dedupe case-insensitively while preserving first-seen case
-        seen_lower = set()
-        unique_users = []
-        for u in candidates:
-            ul = u.lower()
-            if ul in seen_lower:
-                continue
-            seen_lower.add(ul)
-            unique_users.append(u)
-        return unique_users
 
     # Helper to normalize run_command return to a string
     def normalize_result(result):
@@ -227,7 +220,7 @@ def create_users_from_nxc(
         print_status(f"[+] {label}")
         result = run_command(cmd, label, capture_output=True, retry_on_invalid=True)
         output = normalize_result(result)
-        users = parse_users(output)
+        users = _parse_rid_users(output)
 
     # Authenticated mode
     elif username and password:
@@ -236,7 +229,7 @@ def create_users_from_nxc(
         print_status(f"[+] {label}")
         result = run_command(cmd, label, capture_output=True, retry_on_invalid=True)
         output = normalize_result(result)
-        users = parse_users(output)
+        users = _parse_rid_users(output)
 
     # Anonymous/Guest mode
     else:
@@ -249,7 +242,7 @@ def create_users_from_nxc(
             retry_on_invalid=True
         )
         output = normalize_result(result)
-        users = parse_users(output)
+        users = _parse_rid_users(output)
 
         # If anonymous found none, try guest fallback
         if not users:
@@ -261,7 +254,7 @@ def create_users_from_nxc(
                 retry_on_invalid=True
             )
             output = normalize_result(result)
-            users = parse_users(output)
+            users = _parse_rid_users(output)
 
     # Save raw output for debugging (last run's output)
     try:

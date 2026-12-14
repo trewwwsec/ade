@@ -343,9 +343,9 @@ def test_ldap_parser_preserves_record_boundaries_and_full_names():
     from ade.ldap import _parse_ldap_user_records
 
     output = (
-        "LDAP 10.10.10.10 389 DC01 dn: CN=Carol,CN=Users,DC=corp,DC=local\n"
-        "LDAP 10.10.10.10 389 DC01 sAMAccountName: carol\n"
-        "LDAP 10.10.10.10 389 DC01 description: Carol description\n"
+        "LDAP 10.10.10.10 389 DC01 [+] Response for object: CN=Carol,CN=Users,DC=corp,DC=local\n"
+        "LDAP 10.10.10.10 389 DC01 sAMAccountName       carol\n"
+        "LDAP 10.10.10.10 389 DC01 description          Carol description\n"
         "LDAP 10.10.10.10 389 DC01 dn: CN=Service Account,CN=Users,DC=corp,DC=local\n"
         "LDAP 10.10.10.10 389 DC01 description: Password hint for service\n"
         "LDAP 10.10.10.10 389 DC01 sAMAccountName: Service Account\n"
@@ -355,6 +355,18 @@ def test_ldap_parser_preserves_record_boundaries_and_full_names():
         {"username": "carol", "description": "Carol description"},
         {"username": "Service Account", "description": "Password hint for service"},
     ]
+
+
+def test_rid_parser_preserves_full_account_names():
+    """RID brute output retains spaces inside account names."""
+    from ade.users import _parse_rid_users
+
+    output = (
+        "SMB 10.10.10.10 445 DC01 1104: CORP\\Service Account (SidTypeUser)\n"
+        "SMB 10.10.10.10 445 DC01 1105: CORP\\alice (SidTypeUser)\n"
+    )
+
+    assert _parse_rid_users(output) == ["Service Account", "alice"]
 
 
 def test_machine_account_quota_uses_packaged_impacket_command():
@@ -1934,6 +1946,7 @@ def run_all_tests():
         test_setup_modules_skip_selection,
         test_module_prerequisite_detection,
         test_ldap_parser_preserves_record_boundaries_and_full_names,
+        test_rid_parser_preserves_full_account_names,
         test_machine_account_quota_uses_packaged_impacket_command,
         test_hash_parsing,
         test_gpp_passwords_recovers_and_saves_credentials,
