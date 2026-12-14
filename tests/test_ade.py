@@ -749,6 +749,11 @@ def test_generate_summary_uses_real_findings():
         contents = Path(summary_path).read_text(encoding="utf-8")
         assert "GPP/cpassword Credentials" in contents
         assert "LAPS Local Admin Passwords" in contents
+        assert "QUICK REFERENCE COMMANDS" in contents
+        assert "evil-winrm -i 10.10.10.10 -u jsmith" in contents
+        assert "secretsdump.py CORP.LOCAL/jsmith" in contents
+        assert "crackmapexec smb 10.10.10.10" in contents
+        assert "sudo bloodhound-ce" in contents
 
     print("✓ generate_summary() reflects real findings instead of static text")
 

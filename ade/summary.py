@@ -263,31 +263,45 @@ def generate_summary(
             print(f"      {detail}")
 
     # --- Quick reference commands ---
-    print(colored("\n" + "─" * 50, "magenta"))
-    print(colored("  QUICK REFERENCE COMMANDS", "magenta"))
-    print(colored("─" * 50, "magenta"))
+    quick_reference_lines = ["─" * 50, "  QUICK REFERENCE COMMANDS", "─" * 50]
+    print(colored("\n" + quick_reference_lines[0], "magenta"))
+    print(colored(quick_reference_lines[1], "magenta"))
+    print(colored(quick_reference_lines[2], "magenta"))
+
+    def emit_quick_reference(line: str, color: str) -> None:
+        quick_reference_lines.append(line)
+        print(colored(line, color))
 
     if u and d:
-        print(colored(f"\n  # Connect via WinRM", "white"))
+        emit_quick_reference("\n  # Connect via WinRM", "white")
         if k:
-            print(colored(f'  KRB5CCNAME={get_output_path(f"{u}.ccache")} evil-winrm -i {f} -r {d}', "yellow"))
+            emit_quick_reference(
+                f'  KRB5CCNAME={get_output_path(f"{u}.ccache")} evil-winrm -i {f} -r {d}',
+                "yellow",
+            )
         else:
-            print(colored(f"  evil-winrm -i {r} -u {u} -p '<password>'", "yellow"))
+            emit_quick_reference(f"  evil-winrm -i {r} -u {u} -p '<password>'", "yellow")
 
     if u:
-        print(colored(f"\n  # Dump NTDS (if Domain Admin)", "white"))
+        emit_quick_reference("\n  # Dump NTDS (if Domain Admin)", "white")
         if k:
-            print(colored(f"  KRB5CCNAME={get_output_path(f'{u}.ccache')} secretsdump.py {d}/{u}@{f} -k -just-dc", "yellow"))
+            emit_quick_reference(
+                f"  KRB5CCNAME={get_output_path(f'{u}.ccache')} secretsdump.py {d}/{u}@{f} -k -just-dc",
+                "yellow",
+            )
         else:
-            print(colored(f"  secretsdump.py {d}/{u}:'<password>'@{r} -just-dc", "yellow"))
+            emit_quick_reference(f"  secretsdump.py {d}/{u}:'<password>'@{r} -just-dc", "yellow")
 
     if d:
-        print(colored(f"\n  # Password spray (after cracking one account)", "white"))
+        emit_quick_reference("\n  # Password spray (after cracking one account)", "white")
         users_path = get_output_path("users.txt")
-        print(colored(f"  crackmapexec smb {r} -u {users_path} -p '<cracked_password>' --continue-on-success", "yellow"))
+        emit_quick_reference(
+            f"  crackmapexec smb {r} -u {users_path} -p '<cracked_password>' --continue-on-success",
+            "yellow",
+        )
 
-    print(colored(f"\n  # Start BloodHound CE (if installed)", "white"))
-    print(colored(f"  sudo bloodhound-ce", "yellow"))
+    emit_quick_reference("\n  # Start BloodHound CE (if installed)", "white")
+    emit_quick_reference("  sudo bloodhound-ce", "yellow")
 
     # --- Write summary file ---
     summary_path = get_output_path("ade_summary.txt")
@@ -324,6 +338,9 @@ def generate_summary(
         for idx, (title, detail) in enumerate(suggestions, 1):
             full_text.append(f"  [{idx}] {title}")
             full_text.append(f"      {detail}")
+
+        full_text.append("")
+        full_text.extend(quick_reference_lines)
 
         with open(summary_path, "w", encoding="utf-8") as sf:
             sf.write("\n".join(full_text) + "\n")
