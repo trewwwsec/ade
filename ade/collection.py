@@ -4,10 +4,42 @@ Post-exploitation collection modules for ADE - BloodHound, bloodyAD, Certipy.
 """
 
 import time
-from termcolor import colored
+import os
+import zipfile
 
 from .config import SECTION_ART, ensure_output_parent, get_output_path
 from .utils import print_status, print_header, run_command
+
+
+def _zip_snapshot(directory: str) -> dict[str, tuple[int, int]]:
+    """Capture ZIP file signatures so a run cannot reuse stale artifacts."""
+    snapshot = {}
+    if not os.path.isdir(directory):
+        return snapshot
+    for name in os.listdir(directory):
+        if name.lower().endswith(".zip"):
+            path = os.path.join(directory, name)
+            stat = os.stat(path)
+            snapshot[name] = (stat.st_mtime_ns, stat.st_size)
+    return snapshot
+
+
+def _new_valid_zip(directory: str, before: dict[str, tuple[int, int]]) -> str | None:
+    """Return a new or changed nonempty, structurally valid ZIP archive."""
+    for name in os.listdir(directory):
+        if not name.lower().endswith(".zip"):
+            continue
+        path = os.path.join(directory, name)
+        stat = os.stat(path)
+        if before.get(name) == (stat.st_mtime_ns, stat.st_size):
+            continue
+        try:
+            with zipfile.ZipFile(path) as archive:
+                if archive.namelist() and archive.testzip() is None:
+                    return path
+        except (OSError, zipfile.BadZipFile):
+            continue
+    return None
 
 
 def bloodhound(r: str, f: str, d: str, u: str, p: str, k: bool) -> None:
@@ -30,32 +62,40 @@ def bloodhound(r: str, f: str, d: str, u: str, p: str, k: bool) -> None:
     max_retries = 2  # 1 initial attempt + 1 retry
     current_attempt = 1
     
+    output_dir = os.path.abspath(get_output_path(u))
+    output_prefix = os.path.basename(u) or "bloodhound"
+    os.makedirs(output_dir, exist_ok=True)
+
     while current_attempt <= max_retries:
         print_status(f"[*] Running BloodHound collector (Attempt {current_attempt}/{max_retries})...")
-        ensure_output_parent(get_output_path(u))
-        
+        before = _zip_snapshot(output_dir)
+
         _, return_code = run_command(
             [
                 "bloodhound-ce-python",
                 "-d", d,
                 "-u", u,
                 "-p", p,
-                "-dc", f,   
+                "-dc", f,
                 "-ns", r,
                 "--dns-timeout", "10",
                 "-c", "all",
-                "-op", get_output_path(u),
+                "-op", output_prefix,
                 *kerberos_auth,
                 "--zip"
             ],
             "Run BloodHound collector",
             capture_output=True,
             timeout=180,
+            cwd=output_dir,
         )
 
+        archive_path = _new_valid_zip(output_dir, before) if return_code == 0 else None
+        if archive_path:
+            print_status(f"\n[+] BloodHound collector saved {archive_path}.")
+            return
         if return_code == 0:
-            print_status("\n[+] BloodHound collector finished successfully.")
-            return  # Exit the function on success
+            print_status("[-] BloodHound exited successfully but produced no valid nonempty ZIP archive.")
         
         # If it failed, check if we have more retries
         current_attempt += 1
@@ -90,7 +130,20 @@ def bloodyad(r: str, u: str, p: str, k: bool, d: str, f: str) -> None:
     # Note: bloodyAD often requires FQDN for the host argument when using Kerberos.
     cmd = ["bloodyAD", "-u", u, "-p", p] + kerberos_auth + ["-d", d, "--dc-ip", r, "--host", f, "get", "writable"]
 
-    run_command(cmd, "Check for writable objects with bloodyAD")
+    output, _ = run_command(
+        cmd,
+        "Check for writable objects with bloodyAD",
+        capture_output=True,
+    )
+    if output:
+        path = get_output_path("bloodyad_writable.txt")
+        try:
+            ensure_output_parent(path)
+            with open(path, "w", encoding="utf-8") as artifact:
+                artifact.write(output)
+            print_status(f"[+] Saved complete writable-object output to {path}")
+        except Exception as e:
+            print_status(f"[-] Failed to save writable-object output to {path}: {e}")
 
 
 def adcs_certipy(r: str, f: str, d: str, u: str, p: str, k: bool) -> None:
@@ -113,14 +166,27 @@ def adcs_certipy(r: str, f: str, d: str, u: str, p: str, k: bool) -> None:
     # NXC Check
     run_command(["nxc", "ldap", r] + auth_opts + kerberos_flag_list + ["-M", "adcs"], "Check for ADCS with nxc")
 
-    # Certipy Find
+    certipy_dir = os.path.abspath(get_output_path("certipy"))
+    os.makedirs(certipy_dir, exist_ok=True)
+    output_prefix = os.path.join(certipy_dir, "certipy")
+    common_find_args = [
+        "-dc-ip", r,
+        "-vulnerable",
+        "-text",
+        "-json",
+        "-ldap-scheme", "ldap",
+        "-output", output_prefix,
+    ]
+
     if k:
-        # Kerberos Auth for Certipy
-        ensure_output_parent(get_output_path("certipy"))
-        certipy_cmd = ["certipy", "find", "-target", f, "-u", f"{u}@{d}", "-p", p, "-k", "-dc-ip", r, "-vulnerable", "-stdout", "-ldap-scheme", "ldap", "-output", get_output_path("certipy")]
+        certipy_cmd = [
+            "certipy", "find", "-target", f, "-u", f"{u}@{d}", "-p", p, "-k",
+            *common_find_args,
+        ]
         run_command(certipy_cmd, "Find vulnerable cert templates (Kerberos)", timeout=120)
     else:
-        # NTLM Auth for Certipy (Also add -no-tls for consistency)
-        ensure_output_parent(get_output_path("certipy"))
-        certipy_cmd = ["certipy", "find", "-u", u, "-p", p, "-dc-ip", r, "-vulnerable", "-stdout", "-ldap-scheme", "ldap", "-output", get_output_path("certipy")]
+        certipy_cmd = [
+            "certipy", "find", "-u", u, "-p", p,
+            *common_find_args,
+        ]
         run_command(certipy_cmd, "Find vulnerable cert templates (NTLM)", timeout=120)

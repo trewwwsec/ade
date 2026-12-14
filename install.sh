@@ -132,6 +132,7 @@ install_package() {
             echo -e "${GREEN}✓ $package installed successfully${NC}"
         else
             echo -e "${RED}✗ Failed to install $package${NC}"
+            return 1
         fi
     else
         local uv_cmd="uv tool install --link-mode copy"
@@ -142,6 +143,7 @@ install_package() {
             echo -e "${GREEN}✓ $package installed successfully${NC}"
         else
             echo -e "${RED}✗ Failed to install $package${NC}"
+            return 1
         fi
     fi
 }
@@ -150,18 +152,32 @@ export -f install_package
 export -f is_package_installed
 export PKG_MANAGER USE_PYTHON_313 PYO3_USE_ABI3_FORWARD_COMPATIBILITY GREEN RED YELLOW BLUE NC
 
-# Install packages in parallel
-install_package "netexec" "git+https://github.com/Pennyw0rth/NetExec" &
-install_package "certipy-ad" "certipy-ad" &
-install_package "bloodyad" "bloodyAD" &
-install_package "impacket" "impacket" &
-install_package "bloodhound-ce" "bloodhound-ce" &
+# Install packages in parallel and retain every child status.
+pids=()
+install_package "netexec" "git+https://github.com/Pennyw0rth/NetExec" & pids+=($!)
+install_package "certipy-ad" "certipy-ad" & pids+=($!)
+install_package "bloodyad" "bloodyAD" & pids+=($!)
+install_package "impacket" "impacket" & pids+=($!)
+install_package "bloodhound-ce" "bloodhound-ce" & pids+=($!)
 
-# Wait for all background jobs
-wait
+dependency_failure=0
+for pid in "${pids[@]}"; do
+    if ! wait "$pid"; then
+        dependency_failure=1
+    fi
+done
+
+if [ "$dependency_failure" -ne 0 ]; then
+    echo -e "${RED}Dependency installation failed; ADE was not installed.${NC}"
+    exit 1
+fi
+
 echo ""
 echo -e "${BLUE}Installing ADE from the current checkout${NC}"
-install_package "ade" "."
+if ! install_package "ade" "."; then
+    echo -e "${RED}ADE installation failed.${NC}"
+    exit 1
+fi
 
 echo ""
 echo -e "${GREEN}Installation complete!${NC}"

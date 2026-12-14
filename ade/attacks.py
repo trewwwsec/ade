@@ -116,8 +116,13 @@ def save_hashes(output, pattern, filename, hashcat_mode, hash_type):
     path = get_output_path(filename)
     try:
         ensure_output_parent(path)
+        existing_hashes = []
+        if os.path.exists(path):
+            with open(path, "r", encoding="utf-8") as f:
+                existing_hashes = [line.strip() for line in f if line.strip()]
+        merged_hashes = list(dict.fromkeys(existing_hashes + hashes))
         with open(path, "w", encoding="utf-8") as f:
-            f.write("\n".join(hashes) + "\n")
+            f.write("\n".join(merged_hashes) + "\n")
         print_status(f"\n[+] Saved {len(hashes)} {hash_type} hash(es) to {path}")
         print(colored(f"    hashcat -m {hashcat_mode} {path} <wordlist>", "yellow"))
         print(colored(f"    john --wordlist=<wordlist> {path}", "yellow"))
@@ -149,24 +154,32 @@ def try_user_file(
         print_status(f"\n\n[INFO] Username file '{file_path}' not found; skipping {note}.")
         return
 
-    # Check if spraying is safe based on password policy
-    if policy is not None:
-        lockout_threshold = policy.get("lockout_threshold")
-        if lockout_threshold is not None and lockout_threshold > 0 and lockout_threshold <= 3:
-            print_status(colored(f"\n[!!!] SKIPPING password spray due to dangerous lockout threshold ({lockout_threshold})!", "red"))
-            print_status(colored("[!!!] Risk of locking out user accounts is too high.", "red"))
-            print_status(colored("[!!!] To force spraying, run the script with --force-spray (not implemented yet).", "yellow"))
-            return
+    # Unknown or dangerous policy data must fail closed.
+    if policy is None or not policy.get("safe_to_spray", False):
+        lockout_threshold = policy.get("lockout_threshold") if policy else None
+        threshold = (
+            f"dangerous lockout threshold ({lockout_threshold})"
+            if lockout_threshold is not None
+            else "unknown lockout policy"
+        )
+        print_status(colored(f"\n[!!!] SKIPPING password spray due to {threshold}!", "red"))
+        print_status(colored("[!!!] Risk of locking out user accounts is too high.", "red"))
+        return
 
     print_status(f"\n\n[*] Starting {note} (Checking {file_path})...")
     if config.DEBUG:
         print(colored(f"$ nxc smb {target} -u <user> -p <user> --continue-on-success", "white"))
 
+    attempted_principals = set()
     with open(file_path, "r", encoding="utf-8") as fh:
         for raw in fh:
             user = raw.strip()
             if not user:
                 continue
+            principal = user.casefold()
+            if principal in attempted_principals:
+                continue
+            attempted_principals.add(principal)
 
             cmd = ["nxc", "smb", target, "-u", user, "-p", user, "--continue-on-success"]
             try:
@@ -261,6 +274,14 @@ def user_spraying(
                 print_status(f"\n[INFO] '{USERS_FILE}' not found — skipping AS-REP Roasting.")
             
             return
+        print_status(
+            colored(
+                "\n[!] Supplied credentials were not verified; skipping AS-REP checks "
+                "instead of falling through to anonymous password spraying.",
+                "yellow",
+            )
+        )
+        return
 
     # No creds -> proceed with spraying (but only if users.txt exists)
     if not os.path.exists(users_file):

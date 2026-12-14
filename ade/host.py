@@ -4,7 +4,6 @@ Host checking and /etc/hosts management for ADE.
 """
 
 import subprocess
-import shlex
 import re
 import time
 
@@ -96,6 +95,57 @@ def wait_for_host(r: str, max_wait_seconds: int, poll_interval: int = 15) -> boo
         time.sleep(sleep_for)
 
 
+def _updated_hosts_content(lines: list[str], ip: str, fqdn: str, domain: str) -> tuple[str, bool]:
+    """Return hosts content with exact target tokens replaced and other mappings preserved."""
+    targets = {fqdn.casefold(), domain.casefold()}
+    references = []
+
+    for index, raw_line in enumerate(lines):
+        data = raw_line.split("#", 1)[0].split()
+        if len(data) < 2:
+            continue
+        matched = {host.casefold() for host in data[1:] if host.casefold() in targets}
+        if matched:
+            references.append((index, data[0], matched))
+
+    if (
+        len(references) == 1
+        and references[0][1] == ip
+        and references[0][2] == targets
+    ):
+        return "".join(lines), False
+
+    updated = []
+    for raw_line in lines:
+        newline = "\n" if raw_line.endswith("\n") else ""
+        body = raw_line[:-1] if newline else raw_line
+        data_part, marker, comment_part = body.partition("#")
+        fields = data_part.split()
+        if len(fields) < 2:
+            updated.append(raw_line)
+            continue
+
+        hosts = fields[1:]
+        remaining = [host for host in hosts if host.casefold() not in targets]
+        if len(remaining) == len(hosts):
+            updated.append(raw_line)
+            continue
+
+        comment = f"#{comment_part}" if marker else ""
+        if remaining:
+            rebuilt = f"{fields[0]} {' '.join(remaining)}"
+            if comment:
+                rebuilt += f" {comment}"
+            updated.append(rebuilt + newline)
+        elif comment:
+            updated.append(comment + newline)
+
+    if updated and not updated[-1].endswith("\n"):
+        updated[-1] += "\n"
+    updated.append(f"{ip} {fqdn} {domain}\n")
+    return "".join(updated), True
+
+
 def ensure_hosts_entry(ip: str, fqdn: str, domain: str) -> bool:
     """
     Ensure /etc/hosts maps domain and FQDN to the correct IP.
@@ -115,10 +165,6 @@ def ensure_hosts_entry(ip: str, fqdn: str, domain: str) -> bool:
         - Always displays /etc/hosts content afterward
     """
     hosts_path = "/etc/hosts"
-    domain_esc = re.escape(domain)
-    
-
-    # Read /etc/hosts (safe to read as non-root)
     try:
         with open(hosts_path, "r", encoding="utf-8") as fh:
             lines = fh.readlines()
@@ -126,48 +172,28 @@ def ensure_hosts_entry(ip: str, fqdn: str, domain: str) -> bool:
         print_status(f"[!] Unable to read {hosts_path}: {e}")
         return False
 
-    # Find any existing mappings
-    found_lines = []
-    for ln in lines:
-        stripped = ln.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        parts = stripped.split()
-        if len(parts) >= 2:
-            if domain.lower() in [p.lower() for p in parts[1:]]:
-                found_lines.append((ln, parts[0]))
+    new_content, modified = _updated_hosts_content(lines, ip, fqdn, domain)
+    if not modified:
+        print_status(
+            f"\n[*] Domain '{domain}' and FQDN '{fqdn}' already map to {ip} "
+            "in /etc/hosts (no change)."
+        )
+        run_command("cat /etc/hosts", "Current /etc/hosts contents", is_shell_command=True)
+        return False
 
-    modified = False
-
-    # If any existing correct mapping found -> done
-    for ln, mapped_ip in found_lines:
-        if mapped_ip == ip:
-            print_status(f"\n[*] Domain '{domain}' already mapped to {ip} in /etc/hosts (no change).")
-            run_command("cat /etc/hosts", "Current /etc/hosts contents", is_shell_command=True)
-            return False
-
-    # If found with different IP -> remove them
-    if found_lines:
-        print_status(f"\n[!] Domain '{domain}' exists with different IP(s). Removing and updating mapping.")
-        sed_pattern = rf"/\b{domain_esc}\b/Id"
-        try:
-            subprocess.run(["sudo", "sed", "-i", sed_pattern, hosts_path], check=False)
-            modified = True
-        except Exception as e:
-            print_status(f"[!] Failed to remove old /etc/hosts entries: {e}")
-            run_command("cat /etc/hosts", "Current /etc/hosts contents", is_shell_command=True)
-            return False
-
-    # Append new mapping if not already correct
-    new_entry = f"{ip} {fqdn} {domain}"
     try:
-        cmd = f"echo {shlex.quote(new_entry)} >> {shlex.quote(hosts_path)}"
-        subprocess.run(["sudo", "sh", "-c", cmd], check=True)
-        print_status(f"[+] Added new /etc/hosts entry: {new_entry}")
-        modified = True
+        subprocess.run(
+            ["sudo", "tee", hosts_path],
+            input=new_content,
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        print_status(f"[+] Updated /etc/hosts entry: {ip} {fqdn} {domain}")
     except Exception as e:
-        print_status(f"[!] Failed to append new entry: {e}")
-
+        print_status(f"[!] Failed to update {hosts_path}: {e}")
+        run_command("cat /etc/hosts", "Current /etc/hosts contents", is_shell_command=True)
+        return False
     # Always show current /etc/hosts contents
     run_command("cat /etc/hosts", "Current /etc/hosts contents", is_shell_command=True)
     return modified

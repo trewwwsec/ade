@@ -102,6 +102,7 @@ def _report_module_skip(module_name, missing):
 
 def main():
     """Main entry point for ADE."""
+    original_krb5ccname = os.environ.get("KRB5CCNAME")
     config.reset_runtime_state()
 
     try:
@@ -304,6 +305,10 @@ def main():
         print_header(f"\n{ASCII_ART_FINISH}\n")
     finally:
         config.reset_runtime_state()
+        if original_krb5ccname is None:
+            os.environ.pop("KRB5CCNAME", None)
+        else:
+            os.environ["KRB5CCNAME"] = original_krb5ccname
 
 
 if __name__ == "__main__":

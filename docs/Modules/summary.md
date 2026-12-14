@@ -28,9 +28,10 @@ more immediately actionable than a hash file that still needs cracking.
 | [[gpp_passwords.txt]] | — | Recovered GPP/cpassword credentials (if any) |
 | [[laps_passwords.txt]] | — | Readable LAPS local admin passwords (if any) |
 | [[users.txt]] | — | Username list |
+| `bloodyad_writable.txt` | — | Complete writable-object identities and permissions |
 | [[asrep_hashes.txt]] | 18200 | AS-REP roastable hashes |
 | [[kerberoast_hashes.txt]] | 13100 | Kerberoastable TGS hashes |
-| `certipy/` | — | ADCS findings (JSON, TXT, ZIP) |
+| `certipy/` | — | ADCS findings (JSON and TXT) |
 
 ## Attack Path Suggestions
 

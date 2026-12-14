@@ -96,6 +96,15 @@ def line_has_successful_enumeration(line: str) -> bool:
     return any(pattern.search(line) for pattern in RAW_OUTPUT_SUCCESS_PATTERNS)
 
 
+def _output_as_text(value) -> str:
+    """Normalize subprocess output, including timeout byte streams, to text."""
+    if value is None:
+        return ""
+    if isinstance(value, bytes):
+        return value.decode("utf-8", errors="replace")
+    return str(value)
+
+
 def run_command(
     cmd_list_or_str,
     title: str,
@@ -104,7 +113,8 @@ def run_command(
     retry_on_empty: bool = False,
     retry_on_invalid: bool = False,
     max_retries: int = 2,
-    timeout: int = None
+    timeout: int = None,
+    cwd: str = None,
 ):
     """
     Execute a command with optional intelligent retry logic.
@@ -120,6 +130,7 @@ def run_command(
         max_retries: Maximum number of attempts (default: 2)
         timeout: Maximum seconds to wait for the command before killing it and treating
                  it as a failed attempt (default: None = no timeout, matches prior behavior)
+        cwd: Optional working directory for the subprocess.
 
     Returns:
         If capture_output=True: tuple of (output_string, return_code)
@@ -184,14 +195,16 @@ def run_command(
             time.sleep(2)  # Wait before retry
         
         try:
-            result = subprocess.run(
-                cmd_list_or_str,
-                shell=is_shell_command,
-                capture_output=True,
-                text=True,
-                check=False,  # Prevent crash on failure
-                timeout=timeout,
-            )
+            run_kwargs = {
+                "shell": is_shell_command,
+                "capture_output": True,
+                "text": True,
+                "check": False,
+                "timeout": timeout,
+            }
+            if cwd is not None:
+                run_kwargs["cwd"] = cwd
+            result = subprocess.run(cmd_list_or_str, **run_kwargs)
             full_output = result.stdout + result.stderr
             return_code = result.returncode
         except subprocess.TimeoutExpired as e:
@@ -199,7 +212,7 @@ def run_command(
             print_status(error_msg)
             log_debug(error_msg)
             result = None
-            full_output = (e.stdout or "") + (e.stderr or "")
+            full_output = _output_as_text(e.stdout) + _output_as_text(e.stderr)
             return_code = 124
         except Exception as e:
             error_msg = f"[!] Execution failed: {e}"

@@ -24,6 +24,9 @@ With Kerberos:
 bloodyAD -u user -p pass -k -d CORP.LOCAL --dc-ip 10.10.10.161 --host dc01.corp.local get writable
 ```
 
+ADE saves the complete command output to `bloodyad_writable.txt`. Use this
+artifact when normal console filtering omits context from multiline records.
+
 ## Why This Matters
 
 Writable objects are direct escalation paths:

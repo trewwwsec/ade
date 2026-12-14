@@ -616,6 +616,7 @@ def test_laps_readable_recovers_and_saves_passwords():
     """Test laps_readable() parses nxc laps output and saves recovered passwords."""
     print("Testing LAPS password recovery and parsing...")
     from ade import checks, config
+    import json
 
     old_output_dir = config.OUTPUT_DIR
     old_run_command = checks.run_command
@@ -645,8 +646,12 @@ def test_laps_readable_recovers_and_saves_passwords():
 
         laps_file = os.path.join(tmpdir, "laps_passwords.txt")
         assert os.path.exists(laps_file), "laps_passwords.txt should be created"
-        contents = Path(laps_file).read_text(encoding="utf-8")
-        assert "DC01$:R4nd0mL@psPassw0rd!" in contents
+        contents = json.loads(Path(laps_file).read_text(encoding="utf-8"))
+        assert contents == {
+            "computer": "DC01$",
+            "username": "Administrator",
+            "password": "R4nd0mL@psPassw0rd!",
+        }
 
     assert len(calls) == 1
     cmd, _title, _kwargs = calls[0]
@@ -841,12 +846,16 @@ def test_main_resets_runtime_state_between_runs():
     old_get_password_policy = cli.get_password_policy
     old_generate_summary = cli.generate_summary
     argv_backup = sys.argv[:]
+    old_krb5ccname = os.environ.get("KRB5CCNAME")
 
     cli.check_dependencies = lambda: None
     cli.check_host_nmap = lambda _target: True
     cli.domain_discovery = lambda _target: (None, None)
     cli.verify_credentials = lambda *_args, **_kwargs: "no-creds"
-    cli.smb_enum = lambda *_args, **_kwargs: None
+    def fake_smb_enum(*_args, **_kwargs):
+        os.environ["KRB5CCNAME"] = "/tmp/ade-replacement.ccache"
+
+    cli.smb_enum = fake_smb_enum
     cli.ldap_enumeration = lambda *_args, **_kwargs: None
     cli.user_spraying = lambda *_args, **_kwargs: None
     cli.kerberoasting = lambda *_args, **_kwargs: False
@@ -861,12 +870,16 @@ def test_main_resets_runtime_state_between_runs():
     cli.generate_summary = lambda *_args, **_kwargs: None
 
     try:
+        os.environ["KRB5CCNAME"] = "/tmp/operator-existing.ccache"
         sys.argv = ["ade", "-r", "10.10.10.10", "-o", "/tmp/ade_run_one", "--modules", "smb", "-v"]
         cli.main()
         assert config.OUTPUT_DIR is None, "OUTPUT_DIR should be reset after first run"
         assert config.ENABLED_MODULES is None, "ENABLED_MODULES should be reset after first run"
         assert config.DEBUG is False, "DEBUG should be reset after first run"
         assert config.DEBUG_LOG_FILE is None, "DEBUG_LOG_FILE should be reset after first run"
+        assert os.environ["KRB5CCNAME"] == "/tmp/operator-existing.ccache", (
+            "main() should restore the caller's Kerberos cache environment"
+        )
 
         sys.argv = ["ade", "-r", "10.10.10.11", "-o", "/tmp/ade_run_two", "--skip", "bloodhound"]
         cli.main()
@@ -874,6 +887,9 @@ def test_main_resets_runtime_state_between_runs():
         assert config.ENABLED_MODULES is None, "ENABLED_MODULES should be reset after second run"
         assert config.DEBUG is False, "DEBUG should be reset after second run"
         assert config.DEBUG_LOG_FILE is None, "DEBUG_LOG_FILE should be reset after second run"
+        assert os.environ["KRB5CCNAME"] == "/tmp/operator-existing.ccache", (
+            "main() should restore the caller's Kerberos cache environment"
+        )
     finally:
         cli.check_dependencies = old_check_dependencies
         cli.check_host_nmap = old_check_host_nmap
@@ -894,6 +910,10 @@ def test_main_resets_runtime_state_between_runs():
         cli.generate_summary = old_generate_summary
         sys.argv = argv_backup
         config.reset_runtime_state()
+        if old_krb5ccname is None:
+            os.environ.pop("KRB5CCNAME", None)
+        else:
+            os.environ["KRB5CCNAME"] = old_krb5ccname
 
     print("✓ Repeated main() calls reset runtime state")
     return True
@@ -1229,6 +1249,391 @@ def test_run_command_shows_raw_output_in_verbose_mode():
     return True
 
 
+def test_supplied_unverified_credentials_never_fall_through_to_spraying():
+    """Supplied credentials must never enter the anonymous spraying path."""
+    from ade import attacks, config
+
+    old_output_dir = config.OUTPUT_DIR
+    old_run_command = attacks.run_command
+    old_try_user_file = attacks.try_user_file
+    old_print_header = attacks.print_header
+    calls = []
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        config.OUTPUT_DIR = tmpdir
+        Path(tmpdir, "users.txt").write_text("alice\n", encoding="utf-8")
+        attacks.run_command = lambda *args, **kwargs: calls.append(("command", args, kwargs))
+        attacks.try_user_file = lambda *args, **kwargs: calls.append(("spray", args, kwargs))
+        attacks.print_header = lambda *_args, **_kwargs: None
+
+        try:
+            attacks.user_spraying(
+                "10.10.10.10",
+                "CORP.LOCAL",
+                "dc01.corp.local",
+                "alice",
+                "secret",
+                cred_status="no-creds",
+            )
+        finally:
+            config.OUTPUT_DIR = old_output_dir
+            attacks.run_command = old_run_command
+            attacks.try_user_file = old_try_user_file
+            attacks.print_header = old_print_header
+
+    assert not any(call[0] == "spray" for call in calls)
+
+
+def test_unknown_password_policy_blocks_spraying():
+    """An unavailable policy must fail closed before any login attempt."""
+    from ade import attacks
+
+    old_run = attacks.subprocess.run
+    calls = []
+
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8") as users:
+        users.write("Alice\n")
+        users.flush()
+        attacks.subprocess.run = lambda *args, **kwargs: calls.append((args, kwargs))
+        try:
+            attacks.try_user_file(users.name, "10.10.10.10", policy=None)
+        finally:
+            attacks.subprocess.run = old_run
+
+    assert calls == []
+
+
+def test_password_policy_without_threshold_is_not_safe_to_spray():
+    """A response that does not contain a threshold is still an unknown policy."""
+    from ade import policy
+
+    old_run_command = policy.run_command
+    policy.run_command = lambda *args, **kwargs: ("STATUS_ACCESS_DENIED", 1)
+    try:
+        result = policy.get_password_policy("10.10.10.10")
+    finally:
+        policy.run_command = old_run_command
+
+    assert result["lockout_threshold"] is None
+    assert result["safe_to_spray"] is False
+
+
+def test_spraying_deduplicates_case_insensitive_principals():
+    """Case variants in users.txt represent one AD principal and one attempt."""
+    from ade import attacks
+
+    old_run = attacks.subprocess.run
+    calls = []
+
+    class _Result:
+        stdout = ""
+
+    def fake_run(args, **kwargs):
+        calls.append(args)
+        return _Result()
+
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8") as users:
+        users.write("Alice\nalice\nALICE\n")
+        users.flush()
+        attacks.subprocess.run = fake_run
+        try:
+            attacks.try_user_file(
+                users.name,
+                "10.10.10.10",
+                policy={"lockout_threshold": 0, "safe_to_spray": True},
+            )
+        finally:
+            attacks.subprocess.run = old_run
+
+    assert len(calls) == 1
+
+
+def test_bloodhound_uses_output_directory_and_validates_archive():
+    """BloodHound must run in its artifact directory with a basename prefix."""
+    from ade import collection, config
+    import zipfile
+
+    old_output_dir = config.OUTPUT_DIR
+    old_run_command = collection.run_command
+    calls = []
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        config.OUTPUT_DIR = tmpdir
+
+        def fake_run_command(cmd, title, **kwargs):
+            calls.append((cmd, kwargs))
+            assert kwargs["cwd"] == os.path.join(tmpdir, "alice")
+            assert cmd[cmd.index("-op") + 1] == "alice"
+            archive = Path(kwargs["cwd"], "alice_bloodhound.zip")
+            with zipfile.ZipFile(archive, "w") as zf:
+                zf.writestr("users.json", "{}")
+            return ("", 0)
+
+        collection.run_command = fake_run_command
+        try:
+            collection.bloodhound(
+                "10.10.10.10", "dc01.corp.local", "CORP.LOCAL", "alice", "secret", False
+            )
+        finally:
+            config.OUTPUT_DIR = old_output_dir
+            collection.run_command = old_run_command
+
+    assert len(calls) == 1
+
+
+def test_certipy_writes_persistent_text_and_json_artifacts():
+    """Certipy findings must be written beneath the inventoried certipy directory."""
+    from ade import collection, config
+
+    old_output_dir = config.OUTPUT_DIR
+    old_run_command = collection.run_command
+    calls = []
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        config.OUTPUT_DIR = tmpdir
+        collection.run_command = lambda cmd, title, **kwargs: calls.append((cmd, title, kwargs)) or ("", 0)
+        try:
+            collection.adcs_certipy(
+                "10.10.10.10", "dc01.corp.local", "CORP.LOCAL", "alice", "secret", False
+            )
+        finally:
+            config.OUTPUT_DIR = old_output_dir
+            collection.run_command = old_run_command
+
+        certipy_cmd = calls[-1][0]
+        prefix = certipy_cmd[certipy_cmd.index("-output") + 1]
+        assert "-stdout" not in certipy_cmd
+        assert "-text" in certipy_cmd
+        assert "-json" in certipy_cmd
+        assert prefix == os.path.join(tmpdir, "certipy", "certipy")
+        assert os.path.isdir(os.path.join(tmpdir, "certipy"))
+
+
+def test_bloodyad_persists_complete_writable_object_records():
+    """Writable-object identities and permissions must survive output filtering."""
+    from ade import collection, config
+
+    old_output_dir = config.OUTPUT_DIR
+    old_run_command = collection.run_command
+    raw = "distinguishedName: CN=Target,CN=Users,DC=corp,DC=local\npermission: WRITE\n"
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        config.OUTPUT_DIR = tmpdir
+        collection.run_command = lambda *args, **kwargs: (raw, 0)
+        try:
+            collection.bloodyad(
+                "10.10.10.10", "alice", "secret", False, "CORP.LOCAL", "dc01.corp.local"
+            )
+        finally:
+            config.OUTPUT_DIR = old_output_dir
+            collection.run_command = old_run_command
+
+        artifact = Path(tmpdir, "bloodyad_writable.txt")
+        assert artifact.read_text(encoding="utf-8") == raw
+
+
+def test_hosts_update_preserves_unrelated_hosts_and_aliases():
+    """Replacing a domain mapping must not delete subdomains or sibling aliases."""
+    from ade import host
+    from unittest.mock import mock_open, patch
+
+    hosts = (
+        "10.0.0.1 old.corp.local corp.local keep-alias\n"
+        "10.0.0.2 dc02.corp.local\n"
+        "127.0.0.1 localhost\n"
+    )
+    calls = []
+
+    def fake_run(args, **kwargs):
+        calls.append((args, kwargs))
+
+        class _Result:
+            returncode = 0
+
+        return _Result()
+
+    with patch("builtins.open", mock_open(read_data=hosts)):
+        with patch.object(host.subprocess, "run", side_effect=fake_run):
+            with patch.object(host, "run_command", return_value=(None, 0)):
+                assert host.ensure_hosts_entry(
+                    "10.0.0.9", "dc01.corp.local", "corp.local"
+                )
+
+    assert not any(args[:2] == ["sudo", "sed"] for args, _kwargs in calls)
+    write = next(kwargs["input"] for args, kwargs in calls if args[:2] == ["sudo", "tee"])
+    assert "10.0.0.2 dc02.corp.local" in write
+    assert "keep-alias" in write
+    assert "10.0.0.9 dc01.corp.local corp.local" in write
+
+
+def test_timeout_partial_byte_streams_are_normalized_to_text():
+    """TimeoutExpired may carry byte streams even when text mode was requested."""
+    from ade import utils
+    import subprocess as subprocess_module
+
+    old_run = utils.subprocess.run
+
+    def fake_run(*args, **kwargs):
+        raise subprocess_module.TimeoutExpired(
+            cmd=args[0], timeout=5, output=b"partial stdout\n", stderr=b"partial stderr\n"
+        )
+
+    utils.subprocess.run = fake_run
+    try:
+        output, rc = utils.run_command(["demo"], "Demo", capture_output=True, timeout=5)
+    finally:
+        utils.subprocess.run = old_run
+
+    assert rc == 124
+    assert output == "partial stdout\npartial stderr\n"
+
+
+def test_smb_signing_uses_standard_banner_semantics():
+    """NetExec's signing boolean means signing is required."""
+    from ade import checks
+
+    old_run_command = checks.run_command
+    calls = []
+    checks.run_command = lambda cmd, *args, **kwargs: calls.append(cmd) or (
+        "SMB 10.10.10.10 445 DC01 [*] Windows 2022 (signing:True) (SMBv1:False)",
+        0,
+    )
+    try:
+        result = checks.smb_signing("10.10.10.10")
+    finally:
+        checks.run_command = old_run_command
+
+    assert result == {"status": "required"}
+    assert "-M" not in calls[0]
+
+
+def test_autologon_parser_preserves_quotes_and_backslashes():
+    """Python-list output from NetExec must be parsed without corrupting secrets."""
+    from ade.checks import _parse_gpp_output
+
+    passwords = ["O'Brien", r"C:\Temp\secret"]
+    output = f"GPP_AUTOLOGIN Passwords: {passwords!r}\n"
+    assert _parse_gpp_output(output, "gpp_autologin") == passwords
+
+
+def test_laps_artifact_preserves_account_and_whitespace_in_password():
+    """LAPS artifacts must retain the complete account identity and password."""
+    from ade import checks, config
+    import json
+
+    old_output_dir = config.OUTPUT_DIR
+    old_run_command = checks.run_command
+    output = (
+        "LDAP 10.10.10.10 389 DC01 LAPS "
+        "Computer:WS01$ User:svc-local Password:First Last!\\Path\n"
+    )
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        config.OUTPUT_DIR = tmpdir
+        checks.run_command = lambda *args, **kwargs: (output, 0)
+        try:
+            result = checks.laps_readable(
+                "10.10.10.10", "alice", "secret", "CORP.LOCAL"
+            )
+        finally:
+            config.OUTPUT_DIR = old_output_dir
+            checks.run_command = old_run_command
+
+        record = json.loads(Path(result["path"]).read_text(encoding="utf-8"))
+        assert record == {
+            "computer": "WS01$",
+            "username": "svc-local",
+            "password": r"First Last!\Path",
+        }
+
+
+def test_new_kerberos_cache_replaces_staged_cache():
+    """A newly acquired CWD cache must overwrite an older staged copy."""
+    from ade import config, smb
+
+    old_output_dir = config.OUTPUT_DIR
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        previous_cwd = os.getcwd()
+        os.chdir(tmpdir)
+        try:
+            output_dir = Path(tmpdir, "loot")
+            output_dir.mkdir()
+            Path(output_dir, "alice.ccache").write_text("stale", encoding="utf-8")
+            Path("alice.ccache").write_text("fresh", encoding="utf-8")
+            config.OUTPUT_DIR = str(output_dir)
+
+            staged = smb._find_or_stage_ccache("alice")
+            assert Path(staged).read_text(encoding="utf-8") == "fresh"
+        finally:
+            os.chdir(previous_cwd)
+            config.OUTPUT_DIR = old_output_dir
+
+
+def test_hash_artifacts_merge_without_overwriting_prior_results():
+    """Multiple Kerberoast producers must contribute to one deduplicated artifact."""
+    from ade import attacks, config
+
+    old_output_dir = config.OUTPUT_DIR
+    with tempfile.TemporaryDirectory() as tmpdir:
+        config.OUTPUT_DIR = tmpdir
+        try:
+            attacks.save_hashes(
+                "$krb5tgs$23$*first$CORP.LOCAL$svc*$one",
+                r"(\$krb5tgs\$.+)$",
+                "kerberoast_hashes.txt",
+                13100,
+                "Kerberoast",
+            )
+            attacks.save_hashes(
+                "$krb5tgs$23$*second$CORP.LOCAL$svc*$two",
+                r"(\$krb5tgs\$.+)$",
+                "kerberoast_hashes.txt",
+                13100,
+                "Kerberoast",
+            )
+        finally:
+            config.OUTPUT_DIR = old_output_dir
+
+        lines = Path(tmpdir, "kerberoast_hashes.txt").read_text(encoding="utf-8").splitlines()
+        assert lines == [
+            "$krb5tgs$23$*first$CORP.LOCAL$svc*$one",
+            "$krb5tgs$23$*second$CORP.LOCAL$svc*$two",
+        ]
+
+
+def test_installer_exits_nonzero_when_dependency_installation_fails():
+    """Parallel package failures must prevent a success exit and completion banner."""
+    import subprocess as subprocess_module
+
+    project_root = Path(__file__).resolve().parent.parent
+    with tempfile.TemporaryDirectory() as tmpdir:
+        bin_dir = Path(tmpdir)
+        pipx = bin_dir / "pipx"
+        pipx.write_text(
+            "#!/bin/sh\n"
+            "if [ \"$1\" = list ]; then exit 1; fi\n"
+            "if [ \"$1\" = install ]; then exit 73; fi\n"
+            "exit 0\n",
+            encoding="utf-8",
+        )
+        pipx.chmod(0o755)
+        env = os.environ.copy()
+        env["PATH"] = f"{bin_dir}:{env['PATH']}"
+        result = subprocess_module.run(
+            ["bash", "install.sh"],
+            cwd=project_root,
+            input="1\n",
+            text=True,
+            capture_output=True,
+            env=env,
+            timeout=30,
+        )
+
+    assert result.returncode != 0
+    assert "Installation complete!" not in result.stdout
+
+
 def run_all_tests():
     """Run all tests."""
     print("=" * 60)
@@ -1273,6 +1678,21 @@ def run_all_tests():
         test_run_command_filters_raw_output_by_default,
         test_run_command_shows_raw_output_in_verbose_mode,
         test_run_command_exception_clears_result_on_retry,
+        test_supplied_unverified_credentials_never_fall_through_to_spraying,
+        test_unknown_password_policy_blocks_spraying,
+        test_password_policy_without_threshold_is_not_safe_to_spray,
+        test_spraying_deduplicates_case_insensitive_principals,
+        test_bloodhound_uses_output_directory_and_validates_archive,
+        test_certipy_writes_persistent_text_and_json_artifacts,
+        test_bloodyad_persists_complete_writable_object_records,
+        test_hosts_update_preserves_unrelated_hosts_and_aliases,
+        test_timeout_partial_byte_streams_are_normalized_to_text,
+        test_smb_signing_uses_standard_banner_semantics,
+        test_autologon_parser_preserves_quotes_and_backslashes,
+        test_laps_artifact_preserves_account_and_whitespace_in_password,
+        test_new_kerberos_cache_replaces_staged_cache,
+        test_hash_artifacts_merge_without_overwriting_prior_results,
+        test_installer_exits_nonzero_when_dependency_installation_fails,
     ]
     
     passed = 0

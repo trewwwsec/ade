@@ -33,6 +33,11 @@ _ARTIFACT_INFO = {
         "label": "Discovered Usernames",
         "attack": "Password spraying, AS-REP roasting, targeted Kerberoasting",
     },
+    "bloodyad_writable.txt": {
+        "mode": None,
+        "label": "bloodyAD Writable Objects",
+        "attack": "Review complete object identities and writable permissions for ACL abuse",
+    },
 }
 
 _CERTIPY_DIR = "certipy"

@@ -75,7 +75,7 @@ def get_password_policy(r: str, u: str = None, p: str = None, k: bool = False) -
         "max_password_age": None,
         "min_password_age": None,
         "password_complexity": None,
-        "safe_to_spray": True
+        "safe_to_spray": False
     }
 
     # Common patterns in nxc --pass-pol output
@@ -134,6 +134,12 @@ def get_password_policy(r: str, u: str = None, p: str = None, k: bool = False) -
                 else:
                     policy[key] = value
                 break
+    lockout_threshold = policy.get("lockout_threshold")
+    policy["safe_to_spray"] = (
+        lockout_threshold is not None
+        and (lockout_threshold == 0 or lockout_threshold > 3)
+    )
+
 
     # Display parsed policy
     print_status("\n[*] Domain Password Policy:")
@@ -184,7 +190,9 @@ def get_password_policy(r: str, u: str = None, p: str = None, k: bool = False) -
         print_status(colored("[!!!] Proceeding with extreme caution. Only 1 attempt per user.", "red"))
     elif lockout_threshold is not None and lockout_threshold > 0 and lockout_threshold <= 5:
         print_status(colored("\n[!] Caution: Low lockout threshold. Spraying will be conservative.", "yellow"))
-    elif lockout_threshold == 0 or lockout_threshold is None:
-        print_status(colored("\n[+] No account lockout policy or threshold is 0 - safe to spray.", "green"))
+    elif lockout_threshold == 0:
+        print_status(colored("\n[+] Account lockout threshold is 0 - safe to spray.", "green"))
+    elif lockout_threshold is None:
+        print_status(colored("\n[!!!] Lockout threshold is unknown - password spraying is disabled.", "red"))
 
     return policy

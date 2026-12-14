@@ -4,6 +4,8 @@ CPTS-focused security checks for ADE — SMB signing, MachineAccountQuota,
 GPP/LAPS credential recovery, and other exam-critical misconfigurations.
 """
 
+import ast
+import json
 import re
 
 from termcolor import colored
@@ -38,8 +40,8 @@ def smb_signing(r: str, u: str = "", p: str = "") -> dict:
         auth_opts = ["-u", "", "-p", ""]
         label = "Check SMB signing (anonymous)"
 
-    output, rc = run_command(
-        ["nxc", "smb", r] + auth_opts + ["-M", "smb_signing"],
+    output, _ = run_command(
+        ["nxc", "smb", r] + auth_opts,
         label,
         capture_output=True,
     )
@@ -48,39 +50,29 @@ def smb_signing(r: str, u: str = "", p: str = "") -> dict:
         print_status("[!] Could not retrieve SMB signing status.")
         return {"status": "unknown"}
 
-    output_lower = output.lower()
-
-    # Interpret signing status
-    if "signing: true" in output_lower:
-        if "signing required" in output_lower:
-            print_status(
-                colored(
-                    "[+] SMB signing is REQUIRED — relay attacks against SMB are blocked.",
-                    "red",
-                )
-            )
-            return {"status": "required"}
-        else:
-            print_status(
-                colored(
-                    "[!] SMB signing is ENABLED but not required — relay attacks may still work.",
-                    "yellow",
-                )
-            )
-            return {"status": "enabled_not_required"}
-    elif "signing: false" in output_lower:
-        print_status(
-            colored(
-                "[+] SMB signing is DISABLED — relay attacks are viable! "
-                "Run Responder + ntlmrelayx.",
-                "green",
-            )
-        )
-        return {"status": "disabled"}
-    else:
+    match = re.search(r"\bsigning\s*:\s*(true|false)\b", output, re.IGNORECASE)
+    if not match:
         print_status("[!] Could not parse SMB signing status from output.")
         print_status(f"    Raw: {output[:300]}")
         return {"status": "unknown"}
+
+    if match.group(1).lower() == "true":
+        print_status(
+            colored(
+                "[+] SMB signing is REQUIRED — relay attacks against SMB are blocked.",
+                "red",
+            )
+        )
+        return {"status": "required"}
+
+    print_status(
+        colored(
+            "[+] SMB signing is NOT REQUIRED — relay attacks are viable! "
+            "Run Responder + ntlmrelayx.",
+            "green",
+        )
+    )
+    return {"status": "disabled"}
 
 
 def machine_account_quota(r: str, u: str, p: str, d: str, k: bool = False) -> dict:
@@ -173,11 +165,15 @@ def _parse_gpp_output(output: str, module: str) -> list:
         for match in re.finditer(r"Password:\s*(\S.*)", output):
             results.append(match.group(1).strip())
     elif module == "gpp_autologin":
-        # nxc prints a single line: "Passwords: ['pw1', 'pw2']"
+        # nxc prints a Python list representation. literal_eval preserves quoted
+        # and escaped password characters without executing arbitrary code.
         for match in re.finditer(r"Passwords:\s*(\[.*\])", output):
-            for pw in re.findall(r"'([^']*)'", match.group(1)):
-                if pw:
-                    results.append(pw)
+            try:
+                values = ast.literal_eval(match.group(1))
+            except (SyntaxError, ValueError):
+                continue
+            if isinstance(values, list):
+                results.extend(value for value in values if isinstance(value, str) and value)
 
     return results
 
@@ -275,7 +271,21 @@ def laps_readable(r: str, u: str, p: str, d: str, k: bool = False) -> dict:
         print_status("[!] Could not retrieve LAPS status.")
         return {"found": False, "count": 0, "path": None}
 
-    entries = re.findall(r"Computer:(\S+)\s+User:(\S*)\s*Password:(\S+)", output)
+    entries = []
+    pattern = re.compile(
+        r"Computer:(?P<computer>\S+)\s+"
+        r"User:(?P<user>\S*)\s+"
+        r"Password:(?P<password>.*)$",
+        re.MULTILINE,
+    )
+    for match in pattern.finditer(output):
+        entries.append(
+            (
+                match.group("computer"),
+                match.group("user"),
+                match.group("password").strip(),
+            )
+        )
 
     if not entries:
         print_status("[!] No LAPS passwords readable with current credentials.")
@@ -285,16 +295,25 @@ def laps_readable(r: str, u: str, p: str, d: str, k: bool = False) -> dict:
     try:
         ensure_output_parent(path)
         with open(path, "w", encoding="utf-8") as f:
-            for computer, _user, password in entries:
-                f.write(f"{computer}:{password}\n")
+            for computer, user, password in entries:
+                f.write(
+                    json.dumps(
+                        {
+                            "computer": computer,
+                            "username": user,
+                            "password": password,
+                        }
+                    )
+                    + "\n"
+                )
         print_status(
             colored(
                 f"[+] Recovered {len(entries)} LAPS password(s) — saved to {path}",
                 "green",
             )
         )
-        for computer, _user, password in entries:
-            print_status(colored(f"    → {computer}: {password}", "green"))
+        for computer, user, password in entries:
+            print_status(colored(f"    → {computer} ({user}): {password}", "green"))
     except Exception as e:
         print_status(f"[-] Failed to save LAPS passwords to {path}: {e}")
 

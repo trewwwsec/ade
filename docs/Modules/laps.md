@@ -36,8 +36,11 @@ authenticated foothold, and it's easy to forget to check.
 ### Passwords Readable
 ```
 [+] Recovered 1 LAPS password(s) — saved to loot/laps_passwords.txt
-    → DC01$: R4nd0mL@psPassw0rd!
+    → DC01$ (Administrator): R4nd0mL@psPassw0rd!
 ```
+
+The artifact uses JSON Lines. Each record contains `computer`, `username`, and
+`password`, preserving whitespace and punctuation in recovered values.
 
 ### Nothing Readable
 ```

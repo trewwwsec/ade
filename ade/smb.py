@@ -24,9 +24,6 @@ def _find_or_stage_ccache(username: str) -> str | None:
     source_path = os.path.abspath(f"{username}.ccache")
     routed_path = os.path.abspath(get_output_path(f"{username}.ccache"))
 
-    if os.path.exists(routed_path):
-        return routed_path
-
     if not os.path.exists(source_path):
         return None
 
@@ -72,20 +69,27 @@ def smb_enum(r: str, f: str, d: str, u: str, p: str, k: bool) -> None:
         if k and f and d:
             ccache_file = os.path.abspath(get_output_path(f"{u}.ccache"))
 
-            # Get Kerberos TGT FIRST (This tool requires the password, but FQDN positional argument is REMOVED)
-            run_command(["getTGT.py", f"{d}/{u}:{p}", "-k", "-dc-ip", r], "Get Kerberos TGT with getTGT.py", timeout=60)
+            # Get Kerberos TGT first. A failed acquisition must never reuse a
+            # previously staged cache.
+            _, tgt_return_code = run_command(
+                ["getTGT.py", f"{d}/{u}:{p}", "-k", "-dc-ip", r],
+                "Get Kerberos TGT with getTGT.py",
+                timeout=60,
+            )
 
-            # Wait briefly and verify the cache file exists before proceeding
-            max_wait = 5  # seconds
+            max_wait = 5
             wait_interval = 0.5
             elapsed = 0
             active_ccache = None
-            while active_ccache is None and elapsed < max_wait:
-                active_ccache = _find_or_stage_ccache(u)
-                if active_ccache is not None:
-                    break
-                time.sleep(wait_interval)
-                elapsed += wait_interval
+            if tgt_return_code == 0:
+                while active_ccache is None and elapsed < max_wait:
+                    active_ccache = _find_or_stage_ccache(u)
+                    if active_ccache is not None:
+                        break
+                    time.sleep(wait_interval)
+                    elapsed += wait_interval
+            else:
+                print_status("[-] Kerberos TGT acquisition failed; refusing to reuse a staged cache.")
             
             if active_ccache is not None:
                 os.environ["KRB5CCNAME"] = active_ccache
