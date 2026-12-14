@@ -338,6 +338,44 @@ def test_module_prerequisite_detection():
     print("✓ Module prerequisites are reported correctly")
 
 
+def test_ldap_parser_preserves_record_boundaries_and_full_names():
+    """LDAP records retain their own descriptions and complete attribute values."""
+    from ade.ldap import _parse_ldap_user_records
+
+    output = (
+        "LDAP 10.10.10.10 389 DC01 dn: CN=Carol,CN=Users,DC=corp,DC=local\n"
+        "LDAP 10.10.10.10 389 DC01 sAMAccountName: carol\n"
+        "LDAP 10.10.10.10 389 DC01 description: Carol description\n"
+        "LDAP 10.10.10.10 389 DC01 dn: CN=Service Account,CN=Users,DC=corp,DC=local\n"
+        "LDAP 10.10.10.10 389 DC01 description: Password hint for service\n"
+        "LDAP 10.10.10.10 389 DC01 sAMAccountName: Service Account\n"
+    )
+
+    assert _parse_ldap_user_records(output) == [
+        {"username": "carol", "description": "Carol description"},
+        {"username": "Service Account", "description": "Password hint for service"},
+    ]
+
+
+def test_machine_account_quota_uses_packaged_impacket_command():
+    """Generated MAQ guidance uses the executable installed by Impacket."""
+    from ade import checks
+
+    old_run_command = checks.run_command
+    checks.run_command = lambda *args, **kwargs: ("MachineAccountQuota: 10", 0)
+    try:
+        result = checks.machine_account_quota(
+            "10.10.10.10",
+            "alice",
+            "secret",
+            "CORP.LOCAL",
+        )
+    finally:
+        checks.run_command = old_run_command
+
+    assert result["addcomputer_cmd"].startswith("addcomputer.py ")
+
+
 def test_hash_parsing():
     """Test that save_hashes correctly parses hash output."""
     print("Testing hash parsing...")
@@ -679,7 +717,7 @@ def test_generate_summary_uses_real_findings():
 
         gpp_result = {"found": True, "count": 1, "path": os.path.join(tmpdir, "gpp_passwords.txt")}
         laps_result = {"found": True, "count": 1, "path": os.path.join(tmpdir, "laps_passwords.txt")}
-        maq_result = {"quota": 10, "addcomputer_cmd": "impacket-addcomputer -dc-ip 10.10.10.10 -computer-pass 'Passw0rd!' 'CORP.LOCAL/user:pass'"}
+        maq_result = {"quota": 10, "addcomputer_cmd": "addcomputer.py -dc-ip 10.10.10.10 -computer-pass 'Passw0rd!' 'CORP.LOCAL/user:pass'"}
         smb_signing_result = {"status": "disabled"}
         policy = {"lockout_threshold": 3}
 
@@ -702,7 +740,7 @@ def test_generate_summary_uses_real_findings():
         assert "GPP/cpassword Credentials" in printed
         assert "LAPS Local Admin Passwords" in printed
         assert "MachineAccountQuota = 10" in printed
-        assert "impacket-addcomputer -dc-ip 10.10.10.10" in printed
+        assert "addcomputer.py -dc-ip 10.10.10.10" in printed
         assert "SMB Relay (Signing Disabled)" in printed
         assert "Lockout Caution" in printed
 
@@ -1833,6 +1871,8 @@ def run_all_tests():
         test_setup_modules_exact_selection,
         test_setup_modules_skip_selection,
         test_module_prerequisite_detection,
+        test_ldap_parser_preserves_record_boundaries_and_full_names,
+        test_machine_account_quota_uses_packaged_impacket_command,
         test_hash_parsing,
         test_gpp_passwords_recovers_and_saves_credentials,
         test_gpp_passwords_no_findings,

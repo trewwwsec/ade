@@ -3,12 +3,52 @@
 LDAP enumeration for ADE.
 """
 
-import shlex
-import os
+import re
 
 from .config import SECTION_ART, USERS_FILE, get_output_path
 from .utils import print_status, print_header, run_command
 from .users import update_users_file
+
+
+_LDAP_ATTRIBUTE = re.compile(
+    r"\b(?P<name>dn|sAMAccountName|description):\s*(?P<value>.*)$",
+    re.IGNORECASE,
+)
+
+
+def _parse_ldap_user_records(output: str) -> list[dict[str, str]]:
+    """Parse NetExec LDAP attributes without crossing directory-object boundaries."""
+    records = []
+    current = {}
+
+    def flush():
+        nonlocal current
+        if current.get("username"):
+            records.append(
+                {
+                    "username": current["username"],
+                    "description": current.get("description", ""),
+                }
+            )
+        current = {}
+
+    for line in output.splitlines():
+        match = _LDAP_ATTRIBUTE.search(line)
+        if not match:
+            continue
+        name = match.group("name").lower()
+        value = match.group("value")
+        if name == "dn":
+            flush()
+        elif name == "samaccountname":
+            if "username" in current:
+                flush()
+            current["username"] = value
+        elif name == "description":
+            current["description"] = value
+
+    flush()
+    return records
 
 
 def ldap_enumeration(r: str, u: str, p: str, k: bool) -> None:
@@ -28,50 +68,39 @@ def ldap_enumeration(r: str, u: str, p: str, k: bool) -> None:
     """
     print_header(SECTION_ART["ldap_enumeration"])
 
-    # Enumerate user descriptions and collect usernames
-    awk_script = r"""/description/{desc=substr($0,index($0,$6));valid=(desc!~/Built-in account for guest access to the computer\/domain/)} /sAMAccountName/&&valid{ if(!seen[$6]++){ printf "[+]Description: %-30s User: %s\n", desc, $6 } valid=0 }"""
-
-    # Prepare shell-quoted creds for pipeline commands
-    ldap_user_shell = shlex.quote(u) if u else "''"
-    ldap_pass_shell = shlex.quote(p) if p else "''"
     auth_type = "Authenticated" if u and p else "Anonymous"
+    command = [
+        "nxc",
+        "ldap",
+        r,
+        "-u",
+        u or "",
+        "-p",
+        p or "",
+        *(["-k"] if k else []),
+        "--query",
+        "(objectclass=user)",
+        "",
+    ]
 
-    # Dynamically add the Kerberos flag only if 'k' is True
-    kerberos_opts = ["-k"] if k else []
-    
+    print_status("[*] Running LDAP user record extraction.")
+    output, _ = run_command(
+        command,
+        f"Enumerate LDAP user records ({auth_type})",
+        capture_output=True,
+    )
+    records = _parse_ldap_user_records(output or "")
 
-    # Build the base command as a list first
-    base_nxc_cmd_list = ["nxc", "ldap", r, "-u", ldap_user_shell, "-p", ldap_pass_shell] + kerberos_opts
+    for record in records:
+        description = record["description"]
+        if description and "Built-in account for guest access to the computer/domain" not in description:
+            print_status(
+                f"[+]Description: {description:<30} User: {record['username']}"
+            )
 
-    # Then join it into a string for the shell pipeline
-    base_nxc_cmd_str = ' '.join(base_nxc_cmd_list)
-
-    # Now build the final commands using the dynamic base string
-    ldap_desc_cmd = f"{base_nxc_cmd_str} --query '(objectclass=user)' '' | awk '{awk_script}'"
-    cmd_check_users = f"{base_nxc_cmd_str} --query '(objectclass=user)' '' | grep sAMAccountName | awk '{{print $6}}'"
-
-   
-    print_status("[*] Running LDAP description extraction.")
-    output_desc, _ = run_command(ldap_desc_cmd, f"Check for linked description/sAMAccountName ({auth_type})", is_shell_command=True, capture_output=True)
-
-    if not output_desc or not output_desc.strip():
-        print_status("\n[*] No descriptions found in LDAP results.")
-
-    print_status("\n[*] Running LDAP username extraction.")
-    output_users, _ = run_command(cmd_check_users, f"Check for sAMAccountName ({auth_type})", is_shell_command=True, capture_output=True)
-
-    if output_users and output_users.strip():
-        raw_names = [n.strip() for n in output_users.splitlines() if n.strip()]
-        seen_new = set()
-        new_unique = []
-        for n in raw_names:
-            nl = n.lower()
-            if nl in seen_new:
-                continue
-            seen_new.add(nl)
-            new_unique.append(n)
-
-        print_status(f"[+] Found unique usernames from LDAP.")
-        update_users_file(new_unique, get_output_path(USERS_FILE), print_status)
+    usernames = [record["username"] for record in records]
+    if usernames:
+        print_status("[+] Found unique usernames from LDAP.")
+        update_users_file(usernames, get_output_path(USERS_FILE), print_status)
     else:
         print_status("[*] No usernames discovered via LDAP username extraction.")
