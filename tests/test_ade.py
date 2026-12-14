@@ -376,6 +376,31 @@ def test_credential_failure_status_wins_over_password_text():
         credentials.subprocess.run = old_run
 
 
+def test_credential_classification_ignores_status_text_inside_secrets():
+    """Echoed usernames and passwords cannot supply classification tokens."""
+    from ade import credentials
+
+    old_run = credentials.subprocess.run
+    cases = [
+        ("MySTATUS_LOGON_FAILURE!", "[+] CORP\\alice:MySTATUS_LOGON_FAILURE!\n", "ok"),
+        ("SPNEGO123!", "[-] CORP\\alice:SPNEGO123! STATUS_LOGON_FAILURE\n", "bad"),
+        ("Authenticated123", "[-] CORP\\alice:Authenticated123 STATUS_ACCOUNT_DISABLED\n", "bad"),
+    ]
+
+    try:
+        for password, output, expected in cases:
+            class _Result:
+                stdout = output
+                stderr = ""
+
+            credentials.subprocess.run = lambda *args, **kwargs: _Result()
+            assert credentials.verify_credentials(
+                "10.10.10.10", "alice", password
+            ) == expected
+    finally:
+        credentials.subprocess.run = old_run
+
+
 def test_ldap_parser_preserves_record_boundaries_and_full_names():
     """LDAP records retain their own descriptions and complete attribute values."""
     from ade.ldap import _parse_ldap_user_records
@@ -1139,6 +1164,7 @@ def test_smb_enum_stages_newly_acquired_cache():
     """Test Kerberos SMB flow stages the cache created by this acquisition."""
     print("Testing smb_enum() ccache handling with output dir...")
     from ade import config, smb
+    import shlex
 
     old_output_dir = config.OUTPUT_DIR
     old_run_command = smb.run_command
@@ -1146,7 +1172,7 @@ def test_smb_enum_stages_newly_acquired_cache():
     old_create_users = smb.create_users_from_nxc
     old_krb5ccname = os.environ.get("KRB5CCNAME")
 
-    with tempfile.TemporaryDirectory() as tmpdir:
+    with tempfile.TemporaryDirectory(prefix="ade smb ") as tmpdir:
         previous_cwd = os.getcwd()
         os.chdir(tmpdir)
         try:
@@ -1170,13 +1196,21 @@ def test_smb_enum_stages_newly_acquired_cache():
             smb.print_header = lambda *_args, **_kwargs: None
             smb.create_users_from_nxc = lambda *args, **kwargs: True
 
-            smb.smb_enum("10.10.10.10", "dc01.corp.local", "CORP.LOCAL", "alice", "pass", True)
+            with io.StringIO() as buf, contextlib.redirect_stdout(buf):
+                smb.smb_enum("10.10.10.10", "dc01.corp.local", "CORP.LOCAL", "alice", "pass", True)
+                printed = buf.getvalue()
 
             routed_ccache = os.path.join(output_dir, "alice.ccache")
             assert os.path.exists(routed_ccache), "Cache should be copied into OUTPUT_DIR"
             assert os.environ.get("KRB5CCNAME") == os.path.abspath(routed_ccache)
             tgt_call = next(call for call in calls if call[0][0] == "getTGT.py")
             assert tgt_call[2]["cwd"] != tmpdir, "Ticket acquisition must use an isolated directory"
+            manual = next(
+                line.strip()
+                for line in printed.splitlines()
+                if line.strip().startswith("KRB5CCNAME=")
+            )
+            assert shlex.split(manual)[0] == f"KRB5CCNAME={os.path.abspath(routed_ccache)}"
         finally:
             os.chdir(previous_cwd)
             config.OUTPUT_DIR = old_output_dir
@@ -1189,6 +1223,23 @@ def test_smb_enum_stages_newly_acquired_cache():
                 os.environ["KRB5CCNAME"] = old_krb5ccname
 
     print("✓ smb_enum() handles ccache staging correctly")
+
+
+def test_smb_enum_rejects_incomplete_kerberos_context():
+    """Kerberos mode never falls back to NTLM when FQDN context is missing."""
+    from ade import smb
+
+    old_run_command = smb.run_command
+    calls = []
+    smb.run_command = lambda *args, **kwargs: calls.append((args, kwargs))
+    try:
+        assert smb.smb_enum(
+            "10.10.10.10", None, "CORP.LOCAL", "alice", "secret", True
+        ) is False
+    finally:
+        smb.run_command = old_run_command
+
+    assert calls == []
 
 
 def test_smb_enum_rejects_stale_cache_after_failed_acquisition():
@@ -2246,6 +2297,7 @@ def run_all_tests():
         test_module_prerequisite_detection,
         test_credential_success_wins_over_share_authorization_failure,
         test_credential_failure_status_wins_over_password_text,
+        test_credential_classification_ignores_status_text_inside_secrets,
         test_ldap_parser_preserves_record_boundaries_and_full_names,
         test_rid_parser_preserves_full_account_names,
         test_machine_account_quota_uses_packaged_impacket_command,
@@ -2268,6 +2320,7 @@ def run_all_tests():
         test_main_resets_runtime_state_between_runs,
         test_user_spraying_uses_argv_for_output_dir_with_spaces,
         test_smb_enum_stages_newly_acquired_cache,
+        test_smb_enum_rejects_incomplete_kerberos_context,
         test_smb_enum_rejects_stale_cache_after_failed_acquisition,
         test_main_stops_kerberos_modules_after_cache_acquisition_failure,
         test_host_check_handles_sudo_permission_error,

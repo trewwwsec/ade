@@ -5,6 +5,7 @@ SMB enumeration for ADE.
 
 import os
 import shutil
+import shlex
 import tempfile
 import time
 
@@ -51,6 +52,10 @@ def smb_enum(r: str, f: str, d: str, u: str, p: str, k: bool) -> bool:
     # Authenticated Path (u and p are set) 
     if u and p:
         print_status("\n[*] Running Authenticated checks...")
+        if k and (not f or not d):
+            print_status("[-] Kerberos SMB enumeration requires both domain and FQDN context.")
+            return False
+
         
         if k and d:
             auth_opts = ["-u", u, "-p", p] 
@@ -99,7 +104,10 @@ def smb_enum(r: str, f: str, d: str, u: str, p: str, k: bool) -> bool:
                 run_command(["nxc", "smb", f, "-u", u, "-p", p, "-k", "--shares"], 
                            "Enumerate SMB shares (Kerberos with nxc)", retry_on_invalid=True)
                 
-                cmd_str = f"KRB5CCNAME={active_ccache} smbclient.py -k {f}"
+                cmd_str = (
+                    f"KRB5CCNAME={shlex.quote(active_ccache)} "
+                    f"{shlex.join(['smbclient.py', '-k', f])}"
+                )
                 print(colored(f"\nConnect to SMB using Kerberos ticket", 'blue'))
                 print(colored(f"\n{'='*60}", 'yellow'))
                 print(colored(f"  MANUAL SMB CONNECTION COMMAND", 'yellow'))
