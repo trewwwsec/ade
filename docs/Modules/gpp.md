@@ -41,6 +41,9 @@ documentation, so recovery is instant — no cracking required.
 [+] Recovered 1 GPP credential(s) — saved to loot/gpp_passwords.txt
 ```
 
+The artifact preserves the complete NetExec recovery records rather than
+passwords alone, including source XML paths, usernames, domains, and properties.
+
 ### Nothing Found
 ```
 [!] No GPP credentials recovered.

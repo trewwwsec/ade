@@ -534,10 +534,12 @@ def test_gpp_passwords_recovers_and_saves_credentials():
     gpp_password_output = (
         "SMB   10.10.10.10   445   DC01   [+] Found credentials in Policies/{GUID}/Groups.xml\n"
         "SMB   10.10.10.10   445   DC01   GPP_PASSWORD Password: SuperSecretP@ss1\n"
+        "SMB   10.10.10.10   445   DC01   GPP_PASSWORD userName: svc-backup\n"
         "SMB   10.10.10.10   445   DC01   GPP_PASSWORD changed: 2012-01-01 00:00:00\n"
     )
     gpp_autologin_output = (
         "SMB   10.10.10.10   445   DC01   GPP_AUTOLOGIN Usernames: ['svc-auto']\n"
+        "SMB   10.10.10.10   445   DC01   GPP_AUTOLOGIN Domains: ['CORP']\n"
         "SMB   10.10.10.10   445   DC01   GPP_AUTOLOGIN Passwords: ['AutoLoginP@ss']\n"
     )
 
@@ -565,6 +567,10 @@ def test_gpp_passwords_recovers_and_saves_credentials():
         contents = Path(gpp_file).read_text(encoding="utf-8")
         assert "SuperSecretP@ss1" in contents
         assert "AutoLoginP@ss" in contents
+        assert "svc-backup" in contents
+        assert "Policies/{GUID}/Groups.xml" in contents
+        assert "svc-auto" in contents
+        assert "CORP" in contents
 
     assert len(calls) == 2, "Both gpp_password and gpp_autologin modules should run"
     assert any("-M" in cmd and "gpp_password" in cmd for cmd, _t, _k in calls)
@@ -1577,7 +1583,7 @@ def test_laps_artifact_preserves_account_and_whitespace_in_password():
     old_run_command = checks.run_command
     output = (
         "LDAP 10.10.10.10 389 DC01 LAPS "
-        "Computer:WS01$ User:svc-local Password:First Last!\\Path\n"
+        "Computer:WS01$ User:Local Admin     Password: Secret! \n"
     )
 
     with tempfile.TemporaryDirectory() as tmpdir:
@@ -1594,8 +1600,8 @@ def test_laps_artifact_preserves_account_and_whitespace_in_password():
         record = json.loads(Path(result["path"]).read_text(encoding="utf-8"))
         assert record == {
             "computer": "WS01$",
-            "username": "svc-local",
-            "password": r"First Last!\Path",
+            "username": "Local Admin",
+            "password": " Secret! ",
         }
 
 

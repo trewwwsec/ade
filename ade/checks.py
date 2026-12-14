@@ -205,6 +205,7 @@ def gpp_passwords(r: str, u: str = "", p: str = "") -> dict:
         label_suffix = "anonymous"
 
     findings = []
+    raw_outputs = []
 
     for module in ("gpp_password", "gpp_autologin"):
         output, rc = run_command(
@@ -213,6 +214,7 @@ def gpp_passwords(r: str, u: str = "", p: str = "") -> dict:
             capture_output=True,
         )
         if output:
+            raw_outputs.append(output.rstrip())
             findings.extend(_parse_gpp_output(output, module))
 
     if not findings:
@@ -223,7 +225,7 @@ def gpp_passwords(r: str, u: str = "", p: str = "") -> dict:
     try:
         ensure_output_parent(path)
         with open(path, "w", encoding="utf-8") as f:
-            f.write("\n".join(findings) + "\n")
+            f.write("\n\n".join(raw_outputs) + "\n")
         print_status(
             colored(
                 f"[+] Recovered {len(findings)} GPP credential(s) — saved to {path}",
@@ -274,8 +276,8 @@ def laps_readable(r: str, u: str, p: str, d: str, k: bool = False) -> dict:
     entries = []
     pattern = re.compile(
         r"Computer:(?P<computer>\S+)\s+"
-        r"User:(?P<user>\S*)\s+"
-        r"Password:(?P<password>.*)$",
+        r"User:(?P<user>.*?)\s+"
+        r"Password:(?P<password>[^\r\n]*)$",
         re.MULTILINE,
     )
     for match in pattern.finditer(output):
@@ -283,7 +285,7 @@ def laps_readable(r: str, u: str, p: str, d: str, k: bool = False) -> dict:
             (
                 match.group("computer"),
                 match.group("user"),
-                match.group("password").strip(),
+                match.group("password"),
             )
         )
 
