@@ -2064,6 +2064,36 @@ def test_hosts_update_preserves_unrelated_hosts_and_aliases():
     assert "10.0.0.9 dc01.corp.local corp.local" in write
 
 
+def test_hosts_update_rejects_untrusted_mapping_values():
+    """Invalid IP and DNS values never reach privileged hosts-file commands."""
+    from ade import host
+    from unittest.mock import mock_open, patch
+
+    invalid_mappings = [
+        ("not-an-ip", "dc01.corp.local", "corp.local"),
+        ("10.0.0.9", "dc01.corp.local", "corp.local\n10.0.0.8 injected"),
+        ("10.0.0.9", "dc01..corp.local", "corp.local"),
+    ]
+
+    for ip, fqdn, domain in invalid_mappings:
+        calls = []
+        with patch("builtins.open", mock_open(read_data="127.0.0.1 localhost\n")):
+            with patch.object(
+                host.subprocess,
+                "run",
+                side_effect=lambda *args, **kwargs: calls.append((args, kwargs)),
+            ):
+                assert host.ensure_hosts_entry(ip, fqdn, domain) is False
+        assert calls == []
+
+        try:
+            host._updated_hosts_content([], ip, fqdn, domain)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Invalid mapping must be rejected before rendering")
+
+
 def test_timeout_partial_byte_streams_are_normalized_to_text():
     """TimeoutExpired may carry byte streams even when text mode was requested."""
     from ade import utils
@@ -2707,6 +2737,7 @@ def run_all_tests():
         test_certipy_writes_persistent_text_and_json_artifacts,
         test_bloodyad_persists_complete_writable_object_records,
         test_hosts_update_preserves_unrelated_hosts_and_aliases,
+        test_hosts_update_rejects_untrusted_mapping_values,
         test_timeout_partial_byte_streams_are_normalized_to_text,
         test_smb_signing_uses_standard_banner_semantics,
         test_autologon_parser_preserves_quotes_and_backslashes,

@@ -3,6 +3,7 @@
 Host checking and /etc/hosts management for ADE.
 """
 
+import ipaddress
 import subprocess
 import re
 import time
@@ -127,8 +128,22 @@ def wait_for_host(r: str, max_wait_seconds: int, poll_interval: int = 15) -> boo
         time.sleep(sleep_for)
 
 
+_DNS_LABEL = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
+
+
+def _validate_hosts_mapping(ip: str, fqdn: str, domain: str) -> None:
+    """Reject values that cannot be represented as one safe hosts-file mapping."""
+    ipaddress.ip_address(ip)
+    for value, label in ((fqdn, "FQDN"), (domain, "domain")):
+        if not value or len(value) > 253 or any(char.isspace() for char in value):
+            raise ValueError(f"Invalid {label}: {value!r}")
+        if any(not _DNS_LABEL.fullmatch(part) for part in value.split(".")):
+            raise ValueError(f"Invalid {label}: {value!r}")
+
+
 def _updated_hosts_content(lines: list[str], ip: str, fqdn: str, domain: str) -> tuple[str, bool]:
     """Return hosts content with exact target tokens replaced and other mappings preserved."""
+    _validate_hosts_mapping(ip, fqdn, domain)
     targets = {fqdn.casefold(), domain.casefold()}
     references = []
 
@@ -197,6 +212,12 @@ def ensure_hosts_entry(ip: str, fqdn: str, domain: str) -> bool:
         - Always displays /etc/hosts content afterward
     """
     hosts_path = "/etc/hosts"
+    try:
+        _validate_hosts_mapping(ip, fqdn, domain)
+    except ValueError as e:
+        print_status(f"[!] Refusing unsafe /etc/hosts mapping: {e}")
+        return False
+
     try:
         with open(hosts_path, "r", encoding="utf-8") as fh:
             lines = fh.readlines()

@@ -7,7 +7,7 @@ import re
 
 from .config import SECTION_ART
 from .utils import print_status, print_header, run_command
-from .host import ensure_hosts_entry
+from .host import ensure_hosts_entry, _validate_hosts_mapping
 
 
 def domain_discovery(r: str):
@@ -44,8 +44,15 @@ def domain_discovery(r: str):
         match = re.search(r"\(name:(?P<name>[^)]+)\)\s*\(domain:(?P<domain>[^)]+)\)", nxc_output)
         if match:
             dc_name = match.group("name")
-            discovered_domain = match.group("domain")
-            discovered_fqdn = f"{dc_name}.{discovered_domain}"
+            candidate_domain = match.group("domain")
+            candidate_fqdn = f"{dc_name}.{candidate_domain}"
+            try:
+                _validate_hosts_mapping(r, candidate_fqdn, candidate_domain)
+            except ValueError as e:
+                print_status(f"[!] Ignoring unsafe discovery result: {e}")
+                return None, None
+            discovered_domain = candidate_domain
+            discovered_fqdn = candidate_fqdn
             print_status(f"[+] Parsed FQDN: {discovered_fqdn}")
             ensure_hosts_entry(r, discovered_fqdn, discovered_domain)
         else:
