@@ -2141,7 +2141,11 @@ def test_remaining_modules_and_summary_report_failures():
 
         with tempfile.TemporaryDirectory() as tmpdir:
             config.OUTPUT_DIR = tmpdir
-            with patch("builtins.open", side_effect=PermissionError("denied")):
+            with patch.object(
+                summary,
+                "write_private_text",
+                side_effect=PermissionError("denied"),
+            ):
                 assert summary.generate_summary(
                     "10.10.10.10", None, None, "", False, tmpdir, "no-creds"
                 ) is False
