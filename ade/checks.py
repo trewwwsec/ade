@@ -8,7 +8,7 @@ import ast
 import json
 import shlex
 import re
-
+from .config import SECTION_ART, get_output_path, ensure_output_parent, write_private_text
 from termcolor import colored
 
 from .config import SECTION_ART, get_output_path, ensure_output_parent
@@ -240,9 +240,7 @@ def gpp_passwords(r: str, u: str = "", p: str = "") -> dict:
 
     path = get_output_path("gpp_passwords.txt")
     try:
-        ensure_output_parent(path)
-        with open(path, "w", encoding="utf-8") as f:
-            f.write("\n\n".join(raw_outputs) + "\n")
+        write_private_text(path, "\n\n".join(raw_outputs) + "\n")
         print_status(
             colored(
                 f"[+] Recovered {len(findings)} GPP credential(s) — saved to {path}",
@@ -318,20 +316,20 @@ def laps_readable(r: str, u: str, p: str, d: str, k: bool = False) -> dict:
         return {"found": False, "count": 0, "path": None}
 
     path = get_output_path("laps_passwords.txt")
+
     try:
-        ensure_output_parent(path)
-        with open(path, "w", encoding="utf-8") as f:
-            for computer, user, password in entries:
-                f.write(
-                    json.dumps(
-                        {
-                            "computer": computer,
-                            "username": user,
-                            "password": password,
-                        }
-                    )
-                    + "\n"
-                )
+        content = "".join(
+            json.dumps(
+                {
+                    "computer": computer,
+                    "username": user,
+                    "password": password,
+                }
+            )
+            + "\n"
+            for computer, user, password in entries
+        )
+        write_private_text(path, content)
         print_status(
             colored(
                 f"[+] Recovered {len(entries)} LAPS password(s) — saved to {path}",

@@ -31,10 +31,26 @@ def get_output_path(filename):
 
 
 def ensure_output_parent(path):
-    """Create the parent directory for an output path when needed."""
+    """Create a private parent directory for a new output path."""
     parent = os.path.dirname(os.path.abspath(path))
     if parent and not os.path.exists(parent):
-        os.makedirs(parent, exist_ok=True)
+        os.makedirs(parent, mode=0o700, exist_ok=True)
+
+
+def write_private_text(path: str, content: str) -> None:
+    """Write a sensitive UTF-8 artifact with owner-only permissions."""
+    ensure_output_parent(path)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as artifact:
+            artifact.write(content)
+    except Exception:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        raise
 
 
 # Selective module execution

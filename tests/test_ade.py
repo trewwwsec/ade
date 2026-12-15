@@ -962,6 +962,44 @@ def test_generate_summary_degrades_gracefully_without_results():
     print("✓ generate_summary() degrades gracefully without check results")
 
 
+def test_plaintext_credential_artifacts_are_owner_only():
+    """Recovered plaintext credentials and new output directories are private."""
+    from ade import checks, config
+    import stat
+
+    old_output_dir = config.OUTPUT_DIR
+    old_run_command = checks.run_command
+    gpp_output = (
+        "SMB DC01 [+] Found credentials in Policies/{GUID}/Groups.xml\n"
+        "SMB DC01 GPP_PASSWORD Password: secret\n"
+        "SMB DC01 GPP_PASSWORD userName: svc-backup\n"
+    )
+    laps_output = "LDAP DC01 LAPS Computer:WS01$ User:Admin Password:local-secret\n"
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        output_dir = Path(tmpdir, "loot")
+        config.OUTPUT_DIR = str(output_dir)
+
+        def fake_run(cmd, *args, **kwargs):
+            if "gpp_password" in cmd:
+                return gpp_output, 0
+            if "gpp_autologin" in cmd:
+                return "", 0
+            return laps_output, 0
+
+        checks.run_command = fake_run
+        try:
+            checks.gpp_passwords("10.10.10.10")
+            checks.laps_readable("10.10.10.10", "alice", "secret", "CORP.LOCAL")
+        finally:
+            config.OUTPUT_DIR = old_output_dir
+            checks.run_command = old_run_command
+
+        assert stat.S_IMODE(output_dir.stat().st_mode) == 0o700
+        assert stat.S_IMODE(Path(output_dir, "gpp_passwords.txt").stat().st_mode) == 0o600
+        assert stat.S_IMODE(Path(output_dir, "laps_passwords.txt").stat().st_mode) == 0o600
+
+
 def test_summary_inventories_persisted_credential_artifacts():
     """Rebuilt summaries discover credential artifacts from prior runs."""
     from ade import config, summary
@@ -974,6 +1012,10 @@ def test_summary_inventories_persisted_credential_artifacts():
             '{"computer":"WS01$","username":"Admin","password":"secret"}\n',
             encoding="utf-8",
         )
+        Path(tmpdir, "alice.ccache").write_bytes(b"ticket")
+        bloodhound_dir = Path(tmpdir, "alice")
+        bloodhound_dir.mkdir()
+        Path(bloodhound_dir, "alice_bloodhound.zip").write_bytes(b"zip")
         buf = io.StringIO()
         try:
             with contextlib.redirect_stdout(buf):
@@ -989,6 +1031,8 @@ def test_summary_inventories_persisted_credential_artifacts():
         assert "LAPS Local Admin Passwords" in printed
         assert "gpp_passwords.txt" in saved
         assert "laps_passwords.txt" in saved
+        assert "alice.ccache" in saved
+        assert "alice_bloodhound.zip" in saved
 
 
 def test_init_debug_log_creates_output_dir_on_first_write():
@@ -2699,6 +2743,7 @@ def run_all_tests():
         test_gpp_passwords_recovers_and_saves_credentials,
         test_gpp_passwords_no_findings,
         test_laps_readable_recovers_and_saves_passwords,
+        test_plaintext_credential_artifacts_are_owner_only,
         test_laps_readable_requires_credentials,
         test_generate_summary_uses_real_findings,
         test_summary_shell_quotes_kerberos_cache_and_artifact_paths,

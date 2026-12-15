@@ -32,6 +32,8 @@ more immediately actionable than a hash file that still needs cracking.
 | [[asrep_hashes.txt]] | 18200 | AS-REP roastable hashes |
 | [[kerberoast_hashes.txt]] | 13100 | Kerberoastable TGS hashes |
 | `certipy/` | — | ADCS findings (JSON and TXT) |
+| `*.ccache` | — | Kerberos ticket caches |
+| `**/*.zip` | — | BloodHound and collector archives |
 
 ## Attack Path Suggestions
 

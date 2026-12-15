@@ -9,6 +9,7 @@ where the output files live, and which attack paths are available.
 
 import datetime
 import os
+import glob
 import shlex
 
 from termcolor import colored
@@ -170,6 +171,24 @@ def generate_summary(
         print(f"    Use:    Check for ESC1-ESC13 vulnerable templates")
         for cf in sorted(os.listdir(certipy_path)):
             print(f"      → {cf}")
+
+
+    output_root = os.path.abspath(get_output_path(""))
+    dynamic_artifacts = []
+    dynamic_specs = (
+        ("**/*.zip", "Collector Archive"),
+        ("**/*.ccache", "Kerberos Ticket Cache"),
+    )
+    seen_dynamic = set()
+    for pattern, label in dynamic_specs:
+        for path in sorted(glob.glob(os.path.join(output_root, pattern), recursive=True)):
+            if not os.path.isfile(path) or path in seen_dynamic:
+                continue
+            seen_dynamic.add(path)
+            dynamic_artifacts.append((label, path))
+            artifacts_found += 1
+            print(colored(f"\n  [{label}]", "green"))
+            print(f"    Path:   {path}  ({os.path.getsize(path)} bytes)")
 
     if artifacts_found == 0:
         print(colored("\n  No artifacts found yet.", "yellow"))
@@ -376,6 +395,9 @@ def generate_summary(
         certipy_path = get_output_path(_CERTIPY_DIR)
         if os.path.isdir(certipy_path):
             full_text.append(f"  [ADCS / Certipy] → {certipy_path}/")
+
+        for label, path in dynamic_artifacts:
+            full_text.append(f"  [{label}] → {path}")
 
         full_text.append("")
         full_text.append("─" * 50)
