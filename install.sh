@@ -166,9 +166,11 @@ echo ""
 is_package_installed() {
     local package=$1
     if [ "$PKG_MANAGER" = "pipx" ]; then
-        pipx list 2>/dev/null | grep -q "package $package"
+        pipx list 2>/dev/null |
+            grep -Eq "^[[:space:]]*package[[:space:]]+$package([[:space:],]|$)"
     else
-        uv tool list 2>/dev/null | grep -q "^$package"
+        uv tool list 2>/dev/null |
+            grep -Eq "^[[:space:]]*$package([[:space:]]|$)"
     fi
 }
 

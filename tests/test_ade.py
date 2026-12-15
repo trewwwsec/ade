@@ -2345,6 +2345,23 @@ def test_hash_artifacts_merge_without_overwriting_prior_results():
         ]
 
 
+def _sandbox_installer_environment(env):
+    """Remove host package-manager paths and stores from installer test environments."""
+    for key in (
+        "PIPX_HOME",
+        "PIPX_BIN_DIR",
+        "UV_INSTALL_DIR",
+        "UV_TOOL_DIR",
+        "UV_TOOL_BIN_DIR",
+        "UV_CACHE_DIR",
+        "XDG_BIN_HOME",
+        "XDG_CACHE_HOME",
+        "XDG_DATA_HOME",
+    ):
+        env.pop(key, None)
+    return env
+
+
 def test_installer_exits_nonzero_when_dependency_installation_fails():
     """Parallel package failures must prevent a success exit and completion banner."""
     import subprocess as subprocess_module
@@ -2365,6 +2382,7 @@ def test_installer_exits_nonzero_when_dependency_installation_fails():
         nmap.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
         nmap.chmod(0o755)
         env = os.environ.copy()
+        _sandbox_installer_environment(env)
         home = Path(tmpdir, "home")
         home.mkdir()
         env["HOME"] = str(home)
@@ -2396,6 +2414,7 @@ def test_installer_fails_when_nmap_cannot_be_provided():
         python3.chmod(0o755)
         os.symlink("/usr/bin/cut", bin_dir / "cut")
         env = os.environ.copy()
+        _sandbox_installer_environment(env)
         home = Path(tmpdir, "home")
         home.mkdir()
         env["HOME"] = str(home)
@@ -2456,6 +2475,7 @@ def test_installer_exposes_user_installed_pipx_in_current_shell():
         os.symlink("/usr/bin/grep", bin_dir / "grep")
 
         env = os.environ.copy()
+        _sandbox_installer_environment(env)
         home = root / "home"
         home.mkdir()
         env["HOME"] = str(home)
@@ -2516,6 +2536,7 @@ def test_installer_configures_existing_pipx_application_path():
         os.symlink("/usr/bin/grep", bin_dir / "grep")
 
         env = os.environ.copy()
+        _sandbox_installer_environment(env)
         home = root / "home"
         home.mkdir()
         env["HOME"] = str(home)
@@ -2576,6 +2597,7 @@ def test_installer_configures_existing_uv_tool_path():
         os.symlink("/usr/bin/grep", bin_dir / "grep")
 
         env = os.environ.copy()
+        _sandbox_installer_environment(env)
         env.update(
             {
                 "PATH": str(bin_dir),
@@ -2640,6 +2662,7 @@ def test_installer_exposes_fresh_uv_in_current_shell():
         os.symlink("/usr/bin/grep", bin_dir / "grep")
 
         env = os.environ.copy()
+        _sandbox_installer_environment(env)
         env.update(
             {
                 "PATH": str(bin_dir),
@@ -2699,6 +2722,7 @@ def test_installer_uv_dependency_failure_propagates():
         os.symlink("/usr/bin/grep", bin_dir / "grep")
 
         env = os.environ.copy()
+        _sandbox_installer_environment(env)
         env.update(
             {
                 "PATH": str(bin_dir),
@@ -2756,6 +2780,7 @@ def test_installer_uv_uses_python_313_on_python_314():
         os.symlink("/usr/bin/grep", bin_dir / "grep")
 
         env = os.environ.copy()
+        _sandbox_installer_environment(env)
         env.update(
             {
                 "PATH": str(bin_dir),
@@ -2779,6 +2804,81 @@ def test_installer_uv_uses_python_313_on_python_314():
     assert result.returncode == 0, result.stdout + result.stderr
     assert len(installs) == 6
     assert all("--python 3.13" in line for line in installs)
+
+
+def test_installer_package_detection_uses_exact_names():
+    """ade-tools must not satisfy the installed-package check for ade."""
+    import subprocess as subprocess_module
+
+    project_root = Path(__file__).resolve().parent.parent
+    for manager, choice in (("pipx", "1\n"), ("uv", "2\n")):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            bin_dir = root / "bin"
+            home = root / "home"
+            tool_bin = root / "tool-bin"
+            log_path = root / "installs.log"
+            bin_dir.mkdir()
+            home.mkdir()
+            tool_bin.mkdir()
+
+            python3 = bin_dir / "python3"
+            python3.write_text("#!/bin/sh\nprintf '3.13\\n'\n", encoding="utf-8")
+            python3.chmod(0o755)
+            nmap = bin_dir / "nmap"
+            nmap.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            nmap.chmod(0o755)
+            executable = bin_dir / manager
+            if manager == "pipx":
+                executable.write_text(
+                    "#!/bin/sh\n"
+                    "if [ \"$1\" = list ]; then\n"
+                    "  for package in netexec certipy-ad bloodyad impacket bloodhound-ce; do printf 'package %s 1.0\\n' \"$package\"; done\n"
+                    "  printf 'package ade-tools 1.0\\n'; exit 0\n"
+                    "fi\n"
+                    "if [ \"$1\" = install ]; then printf '%s\\n' \"$*\" >> \"$INSTALL_LOG\"; fi\n"
+                    "exit 0\n",
+                    encoding="utf-8",
+                )
+            else:
+                executable.write_text(
+                    "#!/bin/sh\n"
+                    "if [ \"$1\" = tool ] && [ \"$2\" = dir ]; then printf '%s\\n' \"$UV_TOOL_BIN_DIR\"; exit 0; fi\n"
+                    "if [ \"$1\" = tool ] && [ \"$2\" = list ]; then\n"
+                    "  for package in netexec certipy-ad bloodyad impacket bloodhound-ce; do printf '%s 1.0\\n' \"$package\"; done\n"
+                    "  printf 'ade-tools 1.0\\n'; exit 0\n"
+                    "fi\n"
+                    "if [ \"$1\" = tool ] && [ \"$2\" = install ]; then printf '%s\\n' \"$*\" >> \"$INSTALL_LOG\"; fi\n"
+                    "exit 0\n",
+                    encoding="utf-8",
+                )
+            executable.chmod(0o755)
+            os.symlink("/usr/bin/cut", bin_dir / "cut")
+            os.symlink("/usr/bin/grep", bin_dir / "grep")
+
+            env = _sandbox_installer_environment(os.environ.copy())
+            env.update(
+                {
+                    "PATH": str(bin_dir),
+                    "HOME": str(home),
+                    "PYTHONUSERBASE": str(root / "user-base"),
+                    "UV_TOOL_BIN_DIR": str(tool_bin),
+                    "INSTALL_LOG": str(log_path),
+                }
+            )
+            result = subprocess_module.run(
+                ["/bin/bash", "install.sh"],
+                cwd=project_root,
+                input=choice,
+                text=True,
+                capture_output=True,
+                env=env,
+                timeout=30,
+            )
+            installs = log_path.read_text(encoding="utf-8") if log_path.exists() else ""
+
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert " ." in installs
 
 
 def run_all_tests():
@@ -2870,6 +2970,7 @@ def run_all_tests():
         test_installer_exposes_fresh_uv_in_current_shell,
         test_installer_uv_dependency_failure_propagates,
         test_installer_uv_uses_python_313_on_python_314,
+        test_installer_package_detection_uses_exact_names,
     ]
     
     passed = 0
