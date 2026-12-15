@@ -55,7 +55,7 @@ def _parse_ldap_user_records(output: str) -> list[dict[str, str]]:
     return records
 
 
-def ldap_enumeration(r: str, u: str, p: str, k: bool) -> None:
+def ldap_enumeration(r: str, u: str, p: str, k: bool) -> bool:
     """
     Perform LDAP enumeration to discover domain information and usernames.
     
@@ -88,11 +88,14 @@ def ldap_enumeration(r: str, u: str, p: str, k: bool) -> None:
     ]
 
     print_status("[*] Running LDAP user record extraction.")
-    output, _ = run_command(
+    output, return_code = run_command(
         command,
         f"Enumerate LDAP user records ({auth_type})",
         capture_output=True,
     )
+    if return_code != 0:
+        print_status("[!] LDAP user enumeration failed.")
+        return False
     records = _parse_ldap_user_records(output or "")
 
     for record in records:
@@ -108,3 +111,4 @@ def ldap_enumeration(r: str, u: str, p: str, k: bool) -> None:
         update_users_file(usernames, get_output_path(USERS_FILE), print_status)
     else:
         print_status("[*] No usernames discovered via LDAP username extraction.")
+    return True

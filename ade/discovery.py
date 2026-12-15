@@ -22,12 +22,8 @@ def domain_discovery(r: str):
     Args:
         r (str): The target IP address of the domain controller.
 
-    Returns:
-        tuple: A tuple containing (discovered_domain, discovered_fqdn).
-            - discovered_domain (str or None): The discovered domain name
-              (e.g., "corp.local"), or None if parsing fails.
-            - discovered_fqdn (str or None): The discovered FQDN
-              (e.g., "dc01.corp.local"), or None if parsing fails.
+        tuple: A tuple containing (discovered_domain, discovered_fqdn, ok).
+            ok is False only when execution or validation fails.
     """
     print_header(SECTION_ART["domain_discovery"])
 
@@ -38,7 +34,10 @@ def domain_discovery(r: str):
     anon_user = ""
     anon_pass = ""
     nxc_list = ["nxc", "ldap", r, "-u", anon_user, "-p", anon_pass]
-    nxc_output, _ = run_command(nxc_list, "Get domain name via anonymous LDAP", capture_output=True)
+    nxc_output, return_code = run_command(nxc_list, "Get domain name via anonymous LDAP", capture_output=True)
+    if return_code != 0:
+        print_status("[!] Domain discovery command failed.")
+        return None, None, False
 
     if nxc_output and nxc_output.strip():
         match = re.search(r"\(name:(?P<name>[^)]+)\)\s*\(domain:(?P<domain>[^)]+)\)", nxc_output)
@@ -50,15 +49,14 @@ def domain_discovery(r: str):
                 _validate_hosts_mapping(r, candidate_fqdn, candidate_domain)
             except ValueError as e:
                 print_status(f"[!] Ignoring unsafe discovery result: {e}")
-                return None, None
+                return None, None, False
             discovered_domain = candidate_domain
             discovered_fqdn = candidate_fqdn
             print_status(f"[+] Parsed FQDN: {discovered_fqdn}")
             ensure_hosts_entry(r, discovered_fqdn, discovered_domain)
         else:
             print_status("[!] Could not parse FQDN/Domain information from LDAP output.")
-            
     else:
         print_status("[!] No LDAP response from anonymous query; skipping host mapping.")
 
-    return discovered_domain, discovered_fqdn
+    return discovered_domain, discovered_fqdn, True

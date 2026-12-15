@@ -382,20 +382,22 @@ def test_credential_classification_ignores_status_text_inside_secrets():
 
     old_run = credentials.subprocess.run
     cases = [
-        ("MySTATUS_LOGON_FAILURE!", "[+] CORP\\alice:MySTATUS_LOGON_FAILURE!\n", "ok"),
-        ("SPNEGO123!", "[-] CORP\\alice:SPNEGO123! STATUS_LOGON_FAILURE\n", "bad"),
-        ("Authenticated123", "[-] CORP\\alice:Authenticated123 STATUS_ACCOUNT_DISABLED\n", "bad"),
+        ("alice", "MySTATUS_LOGON_FAILURE!", "[+] CORP\\alice:MySTATUS_LOGON_FAILURE!\n", "ok"),
+        ("alice", "SPNEGO123!", "[-] CORP\\alice:SPNEGO123! STATUS_LOGON_FAILURE\n", "bad"),
+        ("alice", "Authenticated123", "[-] CORP\\alice:Authenticated123 STATUS_ACCOUNT_DISABLED\n", "bad"),
+        ("alice", "_", "[-] CORP\\alice:_ STATUS_LOGON_FAILURE\n", "bad"),
+        ("STATUS", "secret", "[-] CORP\\STATUS:secret STATUS_LOGON_FAILURE\n", "bad"),
     ]
 
     try:
-        for password, output, expected in cases:
+        for username, password, output, expected in cases:
             class _Result:
                 stdout = output
                 stderr = ""
 
             credentials.subprocess.run = lambda *args, **kwargs: _Result()
             assert credentials.verify_credentials(
-                "10.10.10.10", "alice", password
+                "10.10.10.10", username, password
             ) == expected
     finally:
         credentials.subprocess.run = old_run
@@ -1933,6 +1935,75 @@ def test_main_propagates_bloodhound_failure():
     assert "BloodHound collection failed" in summary_calls[0][1]["failure"]
 
 
+def test_remaining_modules_and_summary_report_failures():
+    """Discovery, LDAP, signing, MAQ, and summary expose execution failures."""
+    from ade import checks, config, discovery, ldap, summary
+    from unittest.mock import patch
+
+    old_discovery_run = discovery.run_command
+    old_ldap_run = ldap.run_command
+    old_checks_run = checks.run_command
+    old_output_dir = config.OUTPUT_DIR
+
+    discovery.run_command = lambda *args, **kwargs: ("", 124)
+    ldap.run_command = lambda *args, **kwargs: ("", 124)
+    checks.run_command = lambda *args, **kwargs: ("", 124)
+    try:
+        assert discovery.domain_discovery("10.10.10.10") == (None, None, False)
+        assert ldap.ldap_enumeration("10.10.10.10", "", "", False) is False
+        assert checks.smb_signing("10.10.10.10")["ok"] is False
+        assert checks.machine_account_quota(
+            "10.10.10.10", "alice", "secret", "CORP.LOCAL"
+        )["ok"] is False
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            config.OUTPUT_DIR = tmpdir
+            with patch("builtins.open", side_effect=PermissionError("denied")):
+                assert summary.generate_summary(
+                    "10.10.10.10", None, None, "", False, tmpdir, "no-creds"
+                ) is False
+    finally:
+        discovery.run_command = old_discovery_run
+        ldap.run_command = old_ldap_run
+        checks.run_command = old_checks_run
+        config.OUTPUT_DIR = old_output_dir
+
+
+def test_main_propagates_discovery_failure():
+    """A failed discovery command exits nonzero and records the failure."""
+    from ade import cli
+
+    old_check_dependencies = cli.check_dependencies
+    old_check_host_nmap = cli.check_host_nmap
+    old_domain_discovery = cli.domain_discovery
+    old_generate_summary = cli.generate_summary
+    argv_backup = sys.argv[:]
+    summary_calls = []
+
+    cli.check_dependencies = lambda: None
+    cli.check_host_nmap = lambda _target: True
+    cli.domain_discovery = lambda _target: (None, None, False)
+    cli.generate_summary = lambda *args, **kwargs: summary_calls.append((args, kwargs))
+    sys.argv = ["ade", "-r", "10.10.10.10", "--modules", "discovery,summary"]
+
+    try:
+        try:
+            cli.main()
+        except SystemExit as exc:
+            assert exc.code == 1
+        else:
+            raise AssertionError("Discovery failure must exit nonzero")
+    finally:
+        cli.check_dependencies = old_check_dependencies
+        cli.check_host_nmap = old_check_host_nmap
+        cli.domain_discovery = old_domain_discovery
+        cli.generate_summary = old_generate_summary
+        sys.argv = argv_backup
+
+    assert len(summary_calls) == 1
+    assert "discovery" in summary_calls[0][1]["failure"].lower()
+
+
 def test_module_functions_report_command_failures():
     """Enabled modules distinguish execution failure from empty findings."""
     from ade import attacks, checks, collection, config, smb
@@ -2777,6 +2848,8 @@ def run_all_tests():
         test_bloodhound_uses_output_directory_and_validates_archive,
         test_bloodhound_returns_failure_after_exhausted_retries,
         test_main_propagates_bloodhound_failure,
+        test_remaining_modules_and_summary_report_failures,
+        test_main_propagates_discovery_failure,
         test_module_functions_report_command_failures,
         test_main_propagates_bloodyad_failure,
         test_certipy_writes_persistent_text_and_json_artifacts,

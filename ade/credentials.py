@@ -67,7 +67,7 @@ def verify_credentials(r: str, u: str, p: str) -> str:
             print_status("[-] No output from nxc smb probe; treating as ambiguous.")
             return "ambiguous"
 
-        classification_text = text.replace(u, "<username>").replace(p, "<password>")
+        classification_text = text.replace(f"{u}:{p}", "<credential>")
         failure_pattern = (
             r"STATUS_(?:LOGON_FAILURE|ACCOUNT_DISABLED|ACCOUNT_LOCKED_OUT|"
             r"PASSWORD_EXPIRED|PASSWORD_MUST_CHANGE|NO_SUCH_USER|WRONG_PASSWORD)"

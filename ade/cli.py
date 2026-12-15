@@ -207,7 +207,14 @@ def main():
 
             # This discovers domain/fqdn
             if not args.kerberos and module_enabled("discovery"):
-                discovered_domain, discovered_fqdn = domain_discovery(args.rhosts)
+                discovery_result = domain_discovery(args.rhosts)
+                if len(discovery_result) == 3:
+                    discovered_domain, discovered_fqdn, discovery_ok = discovery_result
+                else:
+                    discovered_domain, discovered_fqdn = discovery_result
+                    discovery_ok = True
+                if not discovery_ok:
+                    stop_with_failure("Domain discovery failed.")
                 if discovered_domain:
                     args.domain = discovered_domain
                 if discovered_fqdn:
@@ -234,7 +241,8 @@ def main():
                     continue 
 
             if module_enabled("ldap"):
-                ldap_enumeration(args.rhosts, args.username, args.password, args.kerberos)
+                if ldap_enumeration(args.rhosts, args.username, args.password, args.kerberos) is False:
+                    stop_with_failure("LDAP enumeration failed.")
 
             # SMB Enumeration
             if module_enabled("smb"):
@@ -314,6 +322,8 @@ def main():
             # CPTS-focused checks (no credential prerequisites for smb-signing/gpp)
             if module_enabled("smb-signing"):
                 smb_signing_result = smb_signing(args.rhosts, args.username, args.password)
+                if smb_signing_result and smb_signing_result.get("ok") is False:
+                    stop_with_failure("SMB signing check failed.")
 
             if module_enabled("gpp"):
                 gpp_result = gpp_passwords(args.rhosts, args.username, args.password)
@@ -326,6 +336,8 @@ def main():
                     _report_module_skip("maq", missing)
                 else:
                     maq_result = machine_account_quota(args.rhosts, args.username, args.password, args.domain, args.kerberos)
+                    if maq_result and maq_result.get("ok") is False:
+                        stop_with_failure("MachineAccountQuota enumeration failed.")
 
             if module_enabled("laps"):
                 missing = _missing_module_requirements("laps", args)
@@ -339,7 +351,7 @@ def main():
             # Findings summary — always runs last when enabled
             if module_enabled("summary"):
                 policy = get_password_policy(args.rhosts, args.username, args.password, args.kerberos)
-                generate_summary(
+                summary_ok = generate_summary(
                     args.rhosts,
                     args.domain,
                     args.fqdn,
@@ -353,6 +365,9 @@ def main():
                     laps_result=laps_result,
                     policy=policy,
                 )
+                if summary_ok is False:
+                    print_status("[-] Summary persistence failed.")
+                    raise SystemExit(1)
 
         print_header(f"\n{ASCII_ART_FINISH}\n")
     finally:

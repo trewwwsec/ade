@@ -41,11 +41,14 @@ def smb_signing(r: str, u: str = "", p: str = "") -> dict:
         auth_opts = ["-u", "", "-p", ""]
         label = "Check SMB signing (anonymous)"
 
-    output, _ = run_command(
+    output, return_code = run_command(
         ["nxc", "smb", r] + auth_opts,
         label,
         capture_output=True,
     )
+    if return_code != 0:
+        print_status("[!] SMB signing check failed.")
+        return {"status": "unknown", "ok": False}
 
     if not output or not output.strip():
         print_status("[!] Could not retrieve SMB signing status.")
@@ -109,6 +112,9 @@ def machine_account_quota(r: str, u: str, p: str, d: str, k: bool = False) -> di
         "Check MachineAccountQuota (MAQ)",
         capture_output=True,
     )
+    if rc != 0:
+        print_status("[!] MachineAccountQuota enumeration failed.")
+        return {"quota": None, "addcomputer_cmd": None, "ok": False}
 
     if not output or not output.strip():
         print_status("[!] Could not retrieve MachineAccountQuota.")

@@ -69,7 +69,7 @@ def generate_summary(
     laps_result: dict | None = None,
     policy: dict | None = None,
     failure: str | None = None,
-) -> None:
+) -> bool:
     """
     Print a structured findings summary to stdout and write a summary file.
 
@@ -413,5 +413,7 @@ def generate_summary(
         with open(summary_path, "w", encoding="utf-8") as sf:
             sf.write("\n".join(full_text) + "\n")
         print(colored(f"\n[+] Summary written to {summary_path}", "green"))
+        return True
     except Exception as e:
         print_status(f"[-] Failed to write summary file: {e}")
+        return False
