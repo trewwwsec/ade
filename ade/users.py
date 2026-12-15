@@ -10,7 +10,7 @@ from .config import USERS_FILE, ensure_output_parent, get_output_path, write_pri
 from .utils import print_status, run_command
 
 
-def update_users_file(new_unique: list, users_file: str, print_status_func) -> None:
+def update_users_file(new_unique: list, users_file: str, print_status_func) -> bool:
     """
     Reads the existing users file, removes case-insensitive duplicates,
     merges in new_unique usernames (preserving first-seen case), and
@@ -43,9 +43,7 @@ def update_users_file(new_unique: list, users_file: str, print_status_func) -> N
                     existing_usernames.append(ln)
         except Exception as e:
             print_status_func(f"[-] Warning: failed to read existing {users_file}: {e}")
-            existing_usernames = []
-            seen_existing = set()
-            file_exists = False  # Treat as non-existent on read failure
+            return False
 
     # If the existing file had duplicates, rewrite it deduped first
     if file_had_dupes:
@@ -57,6 +55,7 @@ def update_users_file(new_unique: list, users_file: str, print_status_func) -> N
             print_status_func(f"[+] Removed duplicates from existing {users_file} (rewrote file).")
         except Exception as e:
             print_status_func(f"[-] Warning: failed to rewrite {users_file} to remove duplicates: {e}")
+            return False
 
     # Determine which new names to add (case-insensitive)
     to_add_originals = []
@@ -79,6 +78,7 @@ def update_users_file(new_unique: list, users_file: str, print_status_func) -> N
             print_status_func(f"[+] {action} new username(s) to {users_file}.")
         except Exception as e:
             print_status_func(f"[-] Error {action.lower()} to {users_file}: {e}")
+            return False
     else:
         if not file_exists:
             print_status_func(f"[*] No new usernames to write; {users_file} not created.")
@@ -94,7 +94,7 @@ def update_users_file(new_unique: list, users_file: str, print_status_func) -> N
                 lines = [ln.strip() for ln in ef if ln.strip()]
         else:
             # If we still don't have a file, there's nothing to lowercase
-            return 
+            return True
 
         exact_lines = set(lines)  # exact strings currently present
         
@@ -127,6 +127,9 @@ def update_users_file(new_unique: list, users_file: str, print_status_func) -> N
             
     except Exception as e:
         print_status_func(f"[-] Error ensuring lowercase entries in {users_file}: {e}")
+        return False
+
+    return True
 
 
 def _parse_rid_users(output: str) -> list[str]:
@@ -267,7 +270,5 @@ def create_users_from_nxc(
         print_status(f"[*] See {debug_log} for raw nxc output and adjust parser if needed.")
         return False
 
-    # Merge/update existing users 
-    update_users_file(users, users_file, print_status)
-
-    return True
+    # Merge/update existing users
+    return update_users_file(users, users_file, print_status)

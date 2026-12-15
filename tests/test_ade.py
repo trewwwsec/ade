@@ -1773,6 +1773,106 @@ def test_run_command_shows_raw_output_in_verbose_mode():
     print("✓ run_command() preserves raw output in verbose mode")
 
 
+def test_asrep_command_failure_propagates():
+    """An enabled AS-REP command timeout is a module failure."""
+    from ade import attacks, config
+
+    old_output_dir = config.OUTPUT_DIR
+    old_run_command = attacks.run_command
+    with tempfile.TemporaryDirectory() as tmpdir:
+        config.OUTPUT_DIR = tmpdir
+        Path(tmpdir, "users.txt").write_text("alice\n", encoding="utf-8")
+        attacks.run_command = lambda *args, **kwargs: ("timeout", 124)
+        try:
+            assert attacks.user_spraying(
+                "10.10.10.10", "CORP.LOCAL", "dc01.corp.local"
+            ) is False
+        finally:
+            config.OUTPUT_DIR = old_output_dir
+            attacks.run_command = old_run_command
+
+
+def test_username_persistence_failure_propagates():
+    """Username writers and LDAP report persistence failures."""
+    from ade import ldap, users
+    from unittest.mock import patch
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        with patch("builtins.open", side_effect=PermissionError("denied")):
+            assert users.update_users_file(
+                ["alice"], os.path.join(tmpdir, "users.txt"), lambda _message: None
+            ) is False
+
+    old_run_command = ldap.run_command
+    old_update_users = ldap.update_users_file
+    ldap.run_command = lambda *args, **kwargs: (
+        "LDAP DC01 [+] Response for object: CN=Alice\n"
+        "LDAP DC01 sAMAccountName       alice\n",
+        0,
+    )
+    ldap.update_users_file = lambda *args, **kwargs: False
+    try:
+        assert ldap.ldap_enumeration("10.10.10.10", "", "", False) is False
+    finally:
+        ldap.run_command = old_run_command
+        ldap.update_users_file = old_update_users
+
+
+def test_explicit_context_skips_discovery():
+    """Supplied domain and FQDN are authoritative and avoid discovery."""
+    from ade import cli
+
+    old_check_dependencies = cli.check_dependencies
+    old_check_host_nmap = cli.check_host_nmap
+    old_domain_discovery = cli.domain_discovery
+    argv_backup = sys.argv[:]
+    calls = []
+    cli.check_dependencies = lambda: None
+    cli.check_host_nmap = lambda _target: True
+    cli.domain_discovery = lambda _target: calls.append(_target)
+    sys.argv = [
+        "ade", "-r", "10.10.10.10", "-d", "CORP.LOCAL",
+        "-f", "dc01.corp.local", "--modules", "discovery",
+    ]
+    try:
+        cli.main()
+    finally:
+        cli.check_dependencies = old_check_dependencies
+        cli.check_host_nmap = old_check_host_nmap
+        cli.domain_discovery = old_domain_discovery
+        sys.argv = argv_backup
+
+    assert calls == []
+
+
+def test_summary_only_cli_is_offline():
+    """Summary-only selection bypasses dependencies, host probes, and policy refresh."""
+    from ade import cli
+
+    old_check_dependencies = cli.check_dependencies
+    old_check_host_nmap = cli.check_host_nmap
+    old_get_password_policy = cli.get_password_policy
+    old_generate_summary = cli.generate_summary
+    argv_backup = sys.argv[:]
+    calls = []
+
+    cli.check_dependencies = lambda: calls.append("dependencies")
+    cli.check_host_nmap = lambda _target: calls.append("host")
+    cli.get_password_policy = lambda *args, **kwargs: calls.append("policy")
+    cli.generate_summary = lambda *args, **kwargs: True
+    sys.argv = ["ade", "-r", "10.10.10.10", "--modules", "summary"]
+    try:
+        cli.main()
+    finally:
+        cli.check_dependencies = old_check_dependencies
+        cli.check_host_nmap = old_check_host_nmap
+        cli.get_password_policy = old_get_password_policy
+        cli.generate_summary = old_generate_summary
+        sys.argv = argv_backup
+
+    assert calls == []
+
+
 def test_unverified_exact_asrep_selection_still_roasts_without_spraying():
     """Skipping credential verification must not disable non-auth AS-REP requests."""
     from ade import attacks, config
@@ -3049,6 +3149,10 @@ def run_all_tests():
         test_run_command_filters_raw_output_by_default,
         test_run_command_shows_raw_output_in_verbose_mode,
         test_run_command_exception_clears_result_on_retry,
+        test_asrep_command_failure_propagates,
+        test_username_persistence_failure_propagates,
+        test_explicit_context_skips_discovery,
+        test_summary_only_cli_is_offline,
         test_unverified_exact_asrep_selection_still_roasts_without_spraying,
         test_supplied_unverified_credentials_never_fall_through_to_spraying,
         test_unknown_password_policy_blocks_spraying,

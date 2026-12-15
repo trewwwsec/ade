@@ -133,6 +133,7 @@ def main():
         args = parser.parse_args()
         out_dir = _resolve_output_dir(args)
         _setup_modules(args)
+        summary_only = config.ENABLED_MODULES == {"summary"}
 
         # Initialize Debug Mode
         if args.debug:
@@ -184,11 +185,10 @@ def main():
                     print(colored(f"[CONFIG] Modules:", "blue") + colored(f"   {', '.join(sorted(config.ENABLED_MODULES))}", "white"))
 
             run_authenticated_checks = False
-            if not args.kerberos:
+            if not args.kerberos and not summary_only:
                 check_dependencies()
 
-            # Check if host is up
-            if not args.kerberos:
+            if not args.kerberos and not summary_only:
                 if args.wait_host and args.wait_host > 0:
                     host_up = wait_for_host(args.rhosts, max_wait_seconds=args.wait_host * 60)
                 else:
@@ -206,7 +206,11 @@ def main():
                 print_status("[*] Debug mode enabled - verbose output will be logged to file")
 
             # This discovers domain/fqdn
-            if not args.kerberos and module_enabled("discovery"):
+            if (
+                not args.kerberos
+                and module_enabled("discovery")
+                and not (args.domain and args.fqdn)
+            ):
                 discovery_result = domain_discovery(args.rhosts)
                 if len(discovery_result) == 3:
                     discovered_domain, discovered_fqdn, discovery_ok = discovery_result
@@ -215,9 +219,9 @@ def main():
                     discovery_ok = True
                 if not discovery_ok:
                     stop_with_failure("Domain discovery failed.")
-                if discovered_domain:
+                if not args.domain and discovered_domain:
                     args.domain = discovered_domain
-                if discovered_fqdn:
+                if not args.fqdn and discovered_fqdn:
                     args.fqdn = discovered_fqdn
                 
             if not args.kerberos and module_enabled("creds"):
@@ -268,7 +272,8 @@ def main():
                 if missing:
                     _report_module_skip("asrep", missing)
                 else:
-                    user_spraying(args.rhosts, args.domain, args.fqdn, args.username, args.password, k=args.kerberos, cred_status=cred_status)
+                    if user_spraying(args.rhosts, args.domain, args.fqdn, args.username, args.password, k=args.kerberos, cred_status=cred_status) is False:
+                        stop_with_failure("AS-REP enumeration failed.")
 
             # Authenticated-only follow-ups
             if module_enabled("kerberoast"):
@@ -350,7 +355,9 @@ def main():
 
             # Findings summary — always runs last when enabled
             if module_enabled("summary"):
-                policy = get_password_policy(args.rhosts, args.username, args.password, args.kerberos)
+                policy = None if summary_only else get_password_policy(
+                    args.rhosts, args.username, args.password, args.kerberos
+                )
                 summary_ok = generate_summary(
                     args.rhosts,
                     args.domain,

@@ -108,7 +108,10 @@ def ldap_enumeration(r: str, u: str, p: str, k: bool) -> bool:
     usernames = [record["username"] for record in records]
     if usernames:
         print_status("[+] Found unique usernames from LDAP.")
-        update_users_file(usernames, get_output_path(USERS_FILE), print_status)
-    else:
-        print_status("[*] No usernames discovered via LDAP username extraction.")
+        return update_users_file(
+            usernames,
+            get_output_path(USERS_FILE),
+            print_status,
+        )
+    print_status("[*] No usernames discovered via LDAP username extraction.")
     return True

@@ -232,7 +232,7 @@ def user_spraying(
     p: str = None,
     k: bool = False,
     cred_status: str = None
-) -> None:
+) -> bool:
     """
     Perform AS-REP roasting and user:user password spraying.
     
@@ -254,11 +254,13 @@ def user_spraying(
         if cred_status is None:
             # fallback if main didn't verify: run lightweight verification (existing behavior)
             verify_cmd = ["nxc", "smb", r, "-u", u, "-p", p, "--shares"]
-            out, _ = run_command(verify_cmd, "Verify provided credentials (light SMB check)", capture_output=True)
+            out, verify_return_code = run_command(verify_cmd, "Verify provided credentials (light SMB check)", capture_output=True)
+            if verify_return_code != 0:
+                return False
             if out and re.search(r'STATUS_LOGON_FAILURE', out, re.IGNORECASE):
                 print_status(colored("\n[-] Provided credentials appear invalid (STATUS_LOGON_FAILURE).", "red"))
                 print_status(colored("[-] Skipping GetNPUsers.py and Kerberos AS-REP checks due to invalid credentials.", "red"))
-                return
+                return False
             if out and re.search(r'\[\+\]|Authenticated', out, re.IGNORECASE):
                 cred_status = "ok"
             else:
@@ -271,12 +273,14 @@ def user_spraying(
         elif cred_status in ("ok", "kerberos", "ambiguous", "not-checked"):
             # Proceed with AS-REP checks
             if os.path.exists(users_file):
-                output, _ = run_command(
+                output, return_code = run_command(
                     _get_np_users_args(d, r, users_file, kerberos=k),
                     "Find users with Kerberos pre-auth disabled",
                     capture_output=True,
                     timeout=60,
                 )
+                if return_code != 0:
+                    return False
 
                 # Auto-save AS-REP hashes
                 if output:
@@ -291,7 +295,7 @@ def user_spraying(
             else:
                 print_status(f"\n[INFO] '{USERS_FILE}' not found — skipping AS-REP Roasting.")
             
-            return
+            return True
         print_status(
             colored(
                 "\n[!] Supplied credentials were not verified; skipping AS-REP checks "
@@ -299,20 +303,22 @@ def user_spraying(
                 "yellow",
             )
         )
-        return
+        return True
 
     # No creds -> proceed with spraying (but only if users.txt exists)
     if not os.path.exists(users_file):
         print_status(f"\n[INFO] Username file '{USERS_FILE}' not present — cannot spray.")
-        return
+        return True
 
     # Run AS-REP roast check with GetNPUsers.py
-    output, _ = run_command(
+    output, return_code = run_command(
         _get_np_users_args(d, r, users_file),
         "Find users with Kerberos pre-auth disabled",
         capture_output=True,
         timeout=60,
     )
+    if return_code != 0:
+        return False
 
     # Auto-save AS-REP hashes
     if output:
@@ -330,6 +336,8 @@ def user_spraying(
 
     # Try users in users.txt (will check policy for safety)
     try_user_file(users_file, r, note="Attempt user:user", policy=policy)
+
+    return True
 
 
 def kerberoasting(r: str, f: str, d: str, u: str, p: str, k: bool) -> bool:
