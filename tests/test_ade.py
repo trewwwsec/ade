@@ -331,7 +331,16 @@ def test_module_prerequisite_detection():
     missing_bloodhound = cli._missing_module_requirements("bloodhound", _Args())
     missing_laps = cli._missing_module_requirements("laps", _Args())
 
-    assert missing_asrep == ["domain"], f"Unexpected AS-REP requirements: {missing_asrep}"
+    class _AuthenticatedArgs(_Args):
+        username = "alice"
+        password = "secret"
+
+    missing_authenticated_asrep = cli._missing_module_requirements("asrep", _AuthenticatedArgs())
+
+    assert missing_asrep == [], f"Unexpected anonymous AS-REP requirements: {missing_asrep}"
+    assert missing_authenticated_asrep == ["domain"], (
+        f"Unexpected authenticated AS-REP requirements: {missing_authenticated_asrep}"
+    )
     assert missing_bloodhound == ["credentials", "domain", "fqdn"], f"Unexpected bloodhound requirements: {missing_bloodhound}"
     assert missing_laps == ["credentials", "domain"], f"Unexpected laps requirements: {missing_laps}"
 
@@ -1912,6 +1921,46 @@ def test_unverified_exact_asrep_selection_still_roasts_without_spraying():
     assert not any(call[0] == "spray" for call in calls)
 
 
+
+def test_user_spraying_without_domain_only_attempts_safe_spray():
+    """Domainless anonymous runs spray discovered users without invoking Kerberos tools."""
+    from ade import attacks, config
+
+    old_output_dir = config.OUTPUT_DIR
+    old_run_command = attacks.run_command
+    old_get_password_policy = attacks.get_password_policy
+    old_try_user_file = attacks.try_user_file
+    command_calls = []
+    policy_calls = []
+    spray_calls = []
+    policy = {"lockout_threshold": 0, "safe_to_spray": True}
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        config.OUTPUT_DIR = tmpdir
+        users_file = Path(tmpdir, "users.txt")
+        users_file.write_text("alice\n", encoding="utf-8")
+        attacks.run_command = lambda *args, **kwargs: command_calls.append((args, kwargs)) or ("", 0)
+        attacks.get_password_policy = (
+            lambda *args, **kwargs: policy_calls.append((args, kwargs)) or policy
+        )
+        attacks.try_user_file = lambda *args, **kwargs: spray_calls.append((args, kwargs))
+
+        try:
+            result = attacks.user_spraying("10.10.10.10", None)
+        finally:
+            config.OUTPUT_DIR = old_output_dir
+            attacks.run_command = old_run_command
+            attacks.get_password_policy = old_get_password_policy
+            attacks.try_user_file = old_try_user_file
+
+    assert result is True
+    assert command_calls == []
+    assert policy_calls == [(("10.10.10.10", None, None, False), {})]
+    assert spray_calls == [
+        ((str(users_file), "10.10.10.10"), {"note": "Attempt user:user", "policy": policy})
+    ]
+
+
 def test_supplied_unverified_credentials_never_fall_through_to_spraying():
     """Supplied credentials must never enter the anonymous spraying path."""
     from ade import attacks, config
@@ -2044,6 +2093,65 @@ def test_bloodhound_uses_output_directory_and_validates_archive():
     assert len(calls) == 1
 
 
+
+def test_bloodhound_falls_back_to_bloodyad_and_validates_archive():
+    """Exhausted BloodHound retries use bloodyAD and require a fresh valid ZIP."""
+    from ade import collection, config
+    import zipfile
+
+    old_output_dir = config.OUTPUT_DIR
+    old_run_command = collection.run_command
+    old_sleep = collection.time.sleep
+    calls = []
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        config.OUTPUT_DIR = tmpdir
+
+        def fake_run_command(cmd, title, **kwargs):
+            calls.append((cmd, title, kwargs))
+            if cmd[0] == "bloodhound-ce-python":
+                return ("collector failed", 1)
+            archive = Path(kwargs["cwd"], "bloodyad_bloodhound.zip")
+            with zipfile.ZipFile(archive, "w") as zf:
+                zf.writestr("users.json", "{}")
+            return ("", 0)
+
+        collection.run_command = fake_run_command
+        collection.time.sleep = lambda _seconds: None
+        try:
+            result = collection.bloodhound(
+                "10.10.10.10",
+                "dc01.corp.local",
+                "CORP.LOCAL",
+                "alice",
+                "secret",
+                True,
+            )
+        finally:
+            config.OUTPUT_DIR = old_output_dir
+            collection.run_command = old_run_command
+            collection.time.sleep = old_sleep
+
+    assert result is True
+    assert [call[0][0] for call in calls] == [
+        "bloodhound-ce-python",
+        "bloodhound-ce-python",
+        "bloodyAD",
+    ]
+    fallback_cmd, _, fallback_kwargs = calls[-1]
+    assert fallback_cmd == [
+        "bloodyAD",
+        "-u", "alice",
+        "-p", "secret",
+        "-k",
+        "-d", "CORP.LOCAL",
+        "--dc-ip", "10.10.10.10",
+        "--host", "dc01.corp.local",
+        "get", "bloodhound",
+    ]
+    assert fallback_kwargs["cwd"] == os.path.join(tmpdir, "alice")
+
+
 def test_bloodhound_returns_failure_after_exhausted_retries():
     """BloodHound reports False when no attempt produces a valid archive."""
     from ade import collection, config
@@ -2072,7 +2180,7 @@ def test_bloodhound_returns_failure_after_exhausted_retries():
             collection.time.sleep = old_sleep
 
     assert result is False
-    assert len(calls) == 2
+    assert len(calls) == 3
 
 
 def test_main_propagates_bloodhound_failure():
@@ -3171,11 +3279,13 @@ def run_all_tests():
         test_explicit_context_skips_discovery,
         test_summary_only_cli_is_offline,
         test_unverified_exact_asrep_selection_still_roasts_without_spraying,
+        test_user_spraying_without_domain_only_attempts_safe_spray,
         test_supplied_unverified_credentials_never_fall_through_to_spraying,
         test_unknown_password_policy_blocks_spraying,
         test_password_policy_without_threshold_is_not_safe_to_spray,
         test_spraying_deduplicates_case_insensitive_principals,
         test_bloodhound_uses_output_directory_and_validates_archive,
+        test_bloodhound_falls_back_to_bloodyad_and_validates_archive,
         test_bloodhound_returns_failure_after_exhausted_retries,
         test_main_propagates_bloodhound_failure,
         test_remaining_modules_and_summary_report_failures,

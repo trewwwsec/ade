@@ -88,7 +88,7 @@ The dependencies for ADE are [certipy-ad](https://github.com/ly4k/Certipy), [net
 - **Kerberos Ticket Management:** Gets a Kerberos ticket, saves it as a .ccache file you can reuse, and tells you the command to connect to SMB using that ticket.
 - **SMB Share Enumeration:** Enumerates SMB shares on the target, attempts access with anonymous/guest or supplied credentials, and reports access permissions (e.g., READ, WRITE).
 - **Intelligent Retries:** Automatically retries SMB checks when they fail to ensure more reliable results.
-- **BloodHound Collection:** Executes the BloodHound data collector, automatically retrying on failure, and outputs a ZIP that can be imported into BloodHound.
+- **BloodHound Collection:** Executes the BloodHound data collector, automatically retrying on failure and falling back to bloodyAD, and outputs a ZIP that can be imported into BloodHound.
 - **Permission Checks:** Scans Active Directory with bloodyAD to find items your credentials can change (like user accounts or groups).
 - **ADCS Checks:** Probes for Active Directory Certificate Services and then uses Certipy to find misconfigured templates that allow for privilege escalation.
 - **Security Checks:** Probes for SMB signing requirements (relay attack viability) and MachineAccountQuota (RBCD attack surface).
@@ -158,9 +158,15 @@ uv run python tests/test_ade.py
 
 [Schlop](https://github.com/schlopshow) made the script that installs ADE.
 
+[trewwwsec](https://github.com/trewwwsec) added the password policy check, `uv` support, and Python version handling to the installer.
+
 ---
 
 > [!NOTE]
 > If you have any issues or requests, reach out on [Discord](https://discord.gg/TujAjYXJjr) (Blue Pho3nix).
 
 ---
+
+## TODO
+- [ ] Add additional improvements and features as needed
+- [ ] Add Pass the hash (PtH)

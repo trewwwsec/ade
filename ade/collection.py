@@ -93,10 +93,40 @@ def bloodhound(r: str, f: str, d: str, u: str, p: str, k: bool) -> bool:
             print_status("[-] BloodHound collector failed. Retrying in 5 seconds...")
             time.sleep(5)
         
-    # If the loop finishes without returning, all attempts failed
-    print_status("\n[!!!] BLOODHOUND FAILURE DETECTED [!!!]")
-    print_status(f"[-] All {max_retries} attempts failed.")
-    print_status("[-] Check the output above for reasons like invalid credentials, DNS failure, or network block.")
+    print_status("\nbloodhound-ce-python failed")
+    print_status("[*] Trying bloodyAD for BloodHound data collection...")
+    before = _zip_snapshot(output_dir)
+    bloody_cmd = [
+        "bloodyAD",
+        "-u", u,
+        "-p", p,
+        *kerberos_auth,
+        "-d", d,
+        "--dc-ip", r,
+        "--host", f,
+        "get", "bloodhound",
+    ]
+    _, bloody_return_code = run_command(
+        bloody_cmd,
+        "BloodHound collection via bloodyAD",
+        capture_output=True,
+        timeout=180,
+        cwd=output_dir,
+    )
+    archive_path = (
+        _new_valid_zip(output_dir, before)
+        if bloody_return_code == 0
+        else None
+    )
+    if archive_path:
+        print_status(f"\n[+] bloodyAD BloodHound collection saved {archive_path}.")
+        return True
+
+    if bloody_return_code == 0:
+        print_status("[-] bloodyAD exited successfully but produced no valid nonempty ZIP archive.")
+    print_status("\n[!!!] BLOODHOUND FAILURE — BOTH METHODS FAILED [!!!]")
+    print_status("[-] bloodhound-ce-python and bloodyAD both failed.")
+    print_status("[-] Check credentials, DNS resolution, and network connectivity.")
     return False
 
 

@@ -226,7 +226,7 @@ def try_user_file(
 
 def user_spraying(
     r: str,
-    d: str,
+    d: str | None,
     f: str = None,
     u: str = None,
     p: str = None,
@@ -238,7 +238,7 @@ def user_spraying(
     
     Args:
         r: Target IP address
-        d: Domain name (e.g., CORP.LOCAL)
+        d: Domain name (e.g., CORP.LOCAL), or None when only spraying users
         f: Fully qualified domain name of DC
         u: Username (None if no credentials provided)
         p: Password (None if no credentials provided)
@@ -303,6 +303,15 @@ def user_spraying(
                 "yellow",
             )
         )
+        return True
+
+    if not d:
+        print_status("\n[!] Skipping AS-REP Roasting, as it requires domain discovery.")
+        if not os.path.exists(users_file):
+            print_status(f"\n[INFO] Username file '{USERS_FILE}' not present — cannot spray.")
+            return True
+        policy = get_password_policy(r, u, p, k)
+        try_user_file(users_file, r, note="Attempt user:user", policy=policy)
         return True
 
     # No creds -> proceed with spraying (but only if users.txt exists)

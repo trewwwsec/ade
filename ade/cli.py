@@ -71,7 +71,8 @@ def _setup_modules(args):
 def _missing_module_requirements(module_name, args):
     """Return a list of unmet prerequisites for a module at its execution point."""
     if module_name == "asrep":
-        return [] if args.domain else ["domain"]
+        can_spray_without_domain = not args.username and not args.password
+        return [] if args.domain or can_spray_without_domain else ["domain"]
 
     if module_name in {"kerberoast", "bloodhound", "bloodyad", "adcs"}:
         missing = []
