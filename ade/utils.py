@@ -32,17 +32,19 @@ RAW_OUTPUT_SUCCESS_PATTERNS = [
 
 def init_debug_log():
     """Initialize the debug log file with a timestamp."""
-    from .config import ensure_output_parent, get_output_path
+    from .config import get_output_path, write_private_text
     timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
     filename = get_output_path(f"ade_debug_{timestamp}.log")
     config.DEBUG_LOG_FILE = filename
-    
+
     try:
-        ensure_output_parent(filename)
-        with open(filename, "w", encoding="utf-8") as f:
-            f.write(f"[*] ADE Debug Log Started at {datetime.datetime.now()}\n")
-            f.write(f"[*] Version: {config.__version__}\n")
-            f.write("="*60 + "\n\n")
+        write_private_text(
+            filename,
+            f"[*] ADE Debug Log Started at {datetime.datetime.now()}\n"
+            f"[*] Version: {config.__version__}\n"
+            + "=" * 60
+            + "\n\n",
+        )
     except Exception as e:
         print(f"[!] Failed to create debug log file: {e}")
 
@@ -53,9 +55,9 @@ def log_debug(message: str):
         return
         
     try:
+        from .config import append_private_text
         timestamp = datetime.datetime.now().strftime("%H:%M:%S")
-        with open(config.DEBUG_LOG_FILE, "a", encoding="utf-8") as f:
-            f.write(f"[{timestamp}] {message}\n")
+        append_private_text(config.DEBUG_LOG_FILE, f"[{timestamp}] {message}\n")
     except Exception:
         pass
 

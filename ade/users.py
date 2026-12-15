@@ -6,7 +6,7 @@ User file management and RID brute-force enumeration for ADE.
 import os
 import re
 
-from .config import USERS_FILE, ensure_output_parent, get_output_path
+from .config import USERS_FILE, ensure_output_parent, get_output_path, write_private_text
 from .utils import print_status, run_command
 
 
@@ -258,9 +258,7 @@ def create_users_from_nxc(
 
     # Save raw output for debugging (last run's output)
     try:
-        ensure_output_parent(debug_log)
-        with open(debug_log, "w", encoding="utf-8") as dbg:
-            dbg.write(output or "")
+        write_private_text(debug_log, output or "")
     except Exception:
         pass
 

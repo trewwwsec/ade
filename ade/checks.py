@@ -11,7 +11,6 @@ import re
 from .config import SECTION_ART, get_output_path, ensure_output_parent, write_private_text
 from termcolor import colored
 
-from .config import SECTION_ART, get_output_path, ensure_output_parent
 from .utils import print_status, print_header, run_command
 
 
@@ -79,6 +78,20 @@ def smb_signing(r: str, u: str = "", p: str = "") -> dict:
     return {"status": "disabled"}
 
 
+def build_addcomputer_command(r: str, d: str, u: str) -> str:
+    """Return redacted, shell-safe MachineAccountQuota guidance."""
+    return shlex.join(
+        [
+            "addcomputer.py",
+            "-dc-ip",
+            r,
+            "-computer-pass",
+            "Passw0rd!",
+            f"{d}/{u}:<password>",
+        ]
+    )
+
+
 def machine_account_quota(r: str, u: str, p: str, d: str, k: bool = False) -> dict:
     """
     Check the MachineAccountQuota (ms-DS-MachineAccountQuota) attribute.
@@ -138,16 +151,7 @@ def machine_account_quota(r: str, u: str, p: str, d: str, k: bool = False) -> di
                 )
                 return {"quota": quota, "addcomputer_cmd": None}
             else:
-                addcomputer_cmd = shlex.join(
-                    [
-                        "addcomputer.py",
-                        "-dc-ip",
-                        r,
-                        "-computer-pass",
-                        "Passw0rd!",
-                        f"{d}/{u}:{p}",
-                    ]
-                )
+                addcomputer_cmd = build_addcomputer_command(r, d, u)
                 print_status(
                     colored(
                         f"[+] MachineAccountQuota = {quota} — you CAN add machine accounts!",

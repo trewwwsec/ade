@@ -4,6 +4,9 @@ Configuration constants and defaults for ADE.
 """
 
 import os
+import errno
+import stat
+import tempfile
 
 # Version
 __version__ = "1.2.0"
@@ -37,20 +40,59 @@ def ensure_output_parent(path):
         os.makedirs(parent, mode=0o700, exist_ok=True)
 
 
-def write_private_text(path: str, content: str) -> None:
-    """Write a sensitive UTF-8 artifact with owner-only permissions."""
+def _reject_unsafe_destination(path: str) -> None:
+    try:
+        mode = os.lstat(path).st_mode
+    except FileNotFoundError:
+        return
+    if not stat.S_ISREG(mode):
+        raise OSError(errno.ELOOP, "Refusing non-regular artifact destination", path)
+
+
+def write_private_bytes(path: str, content: bytes) -> None:
+    """Atomically replace a sensitive artifact without following symlinks."""
     ensure_output_parent(path)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    _reject_unsafe_destination(path)
+    parent = os.path.dirname(os.path.abspath(path))
+    fd, temporary = tempfile.mkstemp(prefix=".ade-private-", dir=parent)
     try:
         os.fchmod(fd, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as artifact:
+        with os.fdopen(fd, "wb") as artifact:
             artifact.write(content)
+            artifact.flush()
+            os.fsync(artifact.fileno())
+        os.replace(temporary, path)
     except Exception:
         try:
             os.close(fd)
         except OSError:
             pass
+        try:
+            os.unlink(temporary)
+        except FileNotFoundError:
+            pass
         raise
+
+
+def write_private_text(path: str, content: str) -> None:
+    write_private_bytes(path, content.encode("utf-8"))
+
+
+def append_private_text(path: str, content: str) -> None:
+    ensure_output_parent(path)
+    _reject_unsafe_destination(path)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    fd = os.open(path, flags, 0o600)
+    os.fchmod(fd, 0o600)
+    with os.fdopen(fd, "a", encoding="utf-8") as artifact:
+        artifact.write(content)
+
+
+def copy_private_file(source: str, destination: str) -> None:
+    with open(source, "rb") as source_file:
+        write_private_bytes(destination, source_file.read())
 
 
 # Selective module execution

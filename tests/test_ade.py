@@ -457,7 +457,7 @@ def test_machine_account_quota_uses_packaged_impacket_command():
         "10.10.10.10",
         "-computer-pass",
         "Passw0rd!",
-        "CORP.LOCAL/alice:O'Brien",
+        "CORP.LOCAL/alice:<password>",
     ]
 
 
@@ -1000,6 +1000,87 @@ def test_plaintext_credential_artifacts_are_owner_only():
         assert stat.S_IMODE(output_dir.stat().st_mode) == 0o700
         assert stat.S_IMODE(Path(output_dir, "gpp_passwords.txt").stat().st_mode) == 0o600
         assert stat.S_IMODE(Path(output_dir, "laps_passwords.txt").stat().st_mode) == 0o600
+def test_private_writer_rejects_symlink_destinations():
+    """Sensitive writes never follow pre-existing symlinks."""
+    from ade.config import write_private_text
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        target = Path(tmpdir, "target.txt")
+        target.write_text("preserve", encoding="utf-8")
+        link = Path(tmpdir, "gpp_passwords.txt")
+        link.symlink_to(target)
+
+        try:
+            write_private_text(str(link), "overwrite")
+        except OSError:
+            pass
+        else:
+            raise AssertionError("Private writer must reject symlink destinations")
+
+        assert target.read_text(encoding="utf-8") == "preserve"
+        assert link.is_symlink()
+
+
+def test_all_sensitive_artifacts_use_private_policy_and_redaction():
+    """Logs, summaries, RID output, and staged tickets are owner-only."""
+    from ade import config, smb, summary, users, utils
+    import stat
+
+    old_output_dir = config.OUTPUT_DIR
+    old_debug_log = config.DEBUG_LOG_FILE
+    old_users_run = users.run_command
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        output_dir = Path(tmpdir, "loot")
+        config.OUTPUT_DIR = str(output_dir)
+        config.DEBUG_LOG_FILE = None
+        users.run_command = lambda *args, **kwargs: (
+            "SMB DC01 1105: CORP\\alice (SidTypeUser)\n",
+            0,
+        )
+        source_cache = Path(tmpdir, "alice.ccache")
+        source_cache.write_bytes(b"ticket")
+        source_cache.chmod(0o644)
+
+        try:
+            utils.init_debug_log()
+            utils.log_debug("secret diagnostic")
+            users.create_users_from_nxc(
+                "10.10.10.10",
+                users_file=str(output_dir / "users.txt"),
+                debug_log=str(output_dir / "nxc_rid_debug.log"),
+                username="alice",
+                password="supersecret",
+            )
+            staged = smb._find_or_stage_ccache("alice", source_path=str(source_cache))
+            summary.generate_summary(
+                "10.10.10.10",
+                "CORP.LOCAL",
+                "dc01.corp.local",
+                "alice",
+                False,
+                str(output_dir),
+                "ok",
+                maq_result={
+                    "quota": 10,
+                    "addcomputer_cmd": "addcomputer.py CORP.LOCAL/alice:supersecret",
+                },
+            )
+        finally:
+            config.OUTPUT_DIR = old_output_dir
+            config.DEBUG_LOG_FILE = old_debug_log
+            users.run_command = old_users_run
+
+        sensitive = [
+            Path(staged),
+            output_dir / "nxc_rid_debug.log",
+            output_dir / "ade_summary.txt",
+            next(output_dir.glob("ade_debug_*.log")),
+        ]
+        assert all(stat.S_IMODE(path.stat().st_mode) == 0o600 for path in sensitive)
+        assert "supersecret" not in (output_dir / "ade_summary.txt").read_text(encoding="utf-8")
+
+
 
 
 def test_summary_inventories_persisted_credential_artifacts():
@@ -2915,6 +2996,8 @@ def run_all_tests():
         test_gpp_passwords_no_findings,
         test_laps_readable_recovers_and_saves_passwords,
         test_plaintext_credential_artifacts_are_owner_only,
+        test_private_writer_rejects_symlink_destinations,
+        test_all_sensitive_artifacts_use_private_policy_and_redaction,
         test_laps_readable_requires_credentials,
         test_generate_summary_uses_real_findings,
         test_summary_shell_quotes_kerberos_cache_and_artifact_paths,

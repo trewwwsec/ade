@@ -14,8 +14,9 @@ import shlex
 
 from termcolor import colored
 
-from .config import SECTION_ART, get_output_path, ensure_output_parent
+from .config import SECTION_ART, get_output_path, ensure_output_parent, write_private_text
 from .utils import print_status, print_header
+from .checks import build_addcomputer_command
 
 
 # Known artifact names and their hashcat modes (for reference in summary)
@@ -274,7 +275,7 @@ def generate_summary(
                     "RBCD via Machine Quota",
                     f"MachineAccountQuota = {maq_quota} — you can add a machine account. "
                     f"Create one and abuse RBCD to impersonate a high-value target:\n"
-                    f"      {maq_result['addcomputer_cmd']}",
+                    f"      {build_addcomputer_command(r, d, u)}",
                 )
             )
         elif maq_quota == 0:
@@ -410,8 +411,7 @@ def generate_summary(
         full_text.append("")
         full_text.extend(quick_reference_lines)
 
-        with open(summary_path, "w", encoding="utf-8") as sf:
-            sf.write("\n".join(full_text) + "\n")
+        write_private_text(summary_path, "\n".join(full_text) + "\n")
         print(colored(f"\n[+] Summary written to {summary_path}", "green"))
         return True
     except Exception as e:

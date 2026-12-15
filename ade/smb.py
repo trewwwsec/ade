@@ -11,7 +11,7 @@ import time
 
 from termcolor import colored
 
-from .config import SECTION_ART, USERS_FILE, get_output_path
+from .config import SECTION_ART, USERS_FILE, get_output_path, ensure_output_parent, copy_private_file
 from .utils import print_status, print_header, run_command
 from .users import create_users_from_nxc
 
@@ -32,8 +32,8 @@ def _find_or_stage_ccache(username: str, source_path: str | None = None) -> str 
         return source_path
 
     try:
-        os.makedirs(os.path.dirname(routed_path), exist_ok=True)
-        shutil.copy2(source_path, routed_path)
+        ensure_output_parent(routed_path)
+        copy_private_file(source_path, routed_path)
         return routed_path
     except Exception as e:
         print_status(f"[!] Failed to copy Kerberos cache into output dir: {e}")
