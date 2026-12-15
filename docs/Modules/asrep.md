@@ -6,7 +6,7 @@ tags: [ade, module, asrep, spraying, kerberos]
 
 > **Order:** 5 of 14  
 > **Auth:** anonymous or authenticated  
-> **Prerequisites:** domain (FQDN optional for no-auth SPN)  
+> **Prerequisites:** `users.txt` for spraying; domain for AS-REP roasting (FQDN optional for no-auth SPN)
 > **Tools:** GetNPUsers.py, GetUserSPNs.py, nxc
 
 AS-REP roasting and user:user password spraying.
@@ -43,6 +43,9 @@ current policy.
 ### 4. User:User Spraying
 
 If no credentials provided (anonymous mode), attempts `user:user` login for every account in [[users.txt]].
+If domain discovery and anonymous LDAP enumeration fail, ADE continues to SMB
+user discovery and still performs the policy-gated spray when `users.txt` is
+available. Kerberos roasting remains skipped without a domain.
 
 **Safety gate:** If lockout threshold ≤ 3, spraying is **skipped** with a warning.
 

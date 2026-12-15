@@ -93,7 +93,7 @@ graph TD
 | 2 | [[creds]] | ✅ | username, password |
 | 3 | [[ldap]] | ❌ | none (works anonymous) |
 | 4 | [[smb]] | ❌ | none (works anonymous) |
-| 5 | [[asrep]] | ❌ | domain |
+| 5 | [[asrep]] | ❌ | `users.txt` for spray; domain for roasting |
 | 6 | [[kerberoast]] | ✅ | domain, fqdn, credentials |
 | 7 | [[bloodhound]] | ✅ | domain, fqdn, credentials |
 | 8 | [[bloodyad]] | ✅ | domain, fqdn, credentials |

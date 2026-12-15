@@ -219,7 +219,11 @@ def main():
                     discovered_domain, discovered_fqdn = discovery_result
                     discovery_ok = True
                 if not discovery_ok:
-                    stop_with_failure("Domain discovery failed.")
+                    if args.username or args.password:
+                        stop_with_failure("Domain discovery failed.")
+                    print_status(
+                        "[!] Domain discovery failed; continuing with domain-independent anonymous modules."
+                    )
                 if not args.domain and discovered_domain:
                     args.domain = discovered_domain
                 if not args.fqdn and discovered_fqdn:
@@ -247,7 +251,11 @@ def main():
 
             if module_enabled("ldap"):
                 if ldap_enumeration(args.rhosts, args.username, args.password, args.kerberos) is False:
-                    stop_with_failure("LDAP enumeration failed.")
+                    if args.username or args.password:
+                        stop_with_failure("LDAP enumeration failed.")
+                    print_status(
+                        "[!] Anonymous LDAP enumeration failed; continuing with SMB-based discovery."
+                    )
 
             # SMB Enumeration
             if module_enabled("smb"):

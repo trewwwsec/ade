@@ -134,7 +134,8 @@ smb-signing, gpp, maq, laps, summary
 
 Notes:
 - `--modules` is exact. ADE only runs the modules you name.
-- Some modules require prerequisites. For example, `asrep` needs a domain for AS-REP roasting and uses FQDN when available for no-auth SPN requests; `kerberoast` / `bloodhound` / `bloodyad` / `adcs` / `maq` / `laps` need credentials plus discovered or supplied domain/FQDN context.
+- `asrep` needs a domain for AS-REP roasting and uses FQDN when available for no-auth SPN requests. Without a domain, anonymous runs continue through SMB discovery and perform policy-gated user:user spraying when `users.txt` is available.
+- `kerberoast`, `bloodhound`, `bloodyad`, `adcs`, `maq`, and `laps` need credentials plus discovered or supplied domain/FQDN context.
 - `smb-signing`, `gpp`, and `summary` work with or without credentials.
 - The output directory is resolved at startup but created only when ADE actually writes the first artifact.
 

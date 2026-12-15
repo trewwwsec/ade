@@ -13,7 +13,7 @@ ade -r 10.10.10.161
 ```
 
 **Modules executed:**
-[[discovery]] → [[ldap]] → [[smb]] (anonymous/guest) → [[asrep]] (spraying + roasting) → [[smb-signing]] → [[gpp]] → [[summary]]
+[[discovery]] → [[ldap]] → [[smb]] (anonymous/guest) → [[asrep]] (spraying + roasting when domain context is available) → [[smb-signing]] → [[gpp]] → [[summary]]
 
 **What you get:**
 - Domain name and FQDN (if discoverable)
@@ -23,6 +23,11 @@ ade -r 10.10.10.161
 - User:user spray results
 - SMB signing status
 - GPP/cpassword credentials, if any are left in SYSVOL
+
+If domain discovery or anonymous LDAP enumeration fails, ADE continues with
+SMB-based user discovery. With a resulting `users.txt`, `asrep` still performs
+the password-policy check and user:user spray; Kerberos roasting is skipped
+until domain context is available.
 
 **No credentials path is blocked:**
 - [[kerberoast]], [[bloodhound]], [[bloodyad]], [[adcs]], [[maq]], [[laps]] skipped

@@ -2264,39 +2264,48 @@ def test_remaining_modules_and_summary_report_failures():
         config.OUTPUT_DIR = old_output_dir
 
 
-def test_main_propagates_discovery_failure():
-    """A failed discovery command exits nonzero and records the failure."""
+def test_main_continues_anonymous_modules_after_discovery_failure():
+    """Discovery and anonymous LDAP failures do not block SMB-based spraying."""
     from ade import cli
 
     old_check_dependencies = cli.check_dependencies
     old_check_host_nmap = cli.check_host_nmap
     old_domain_discovery = cli.domain_discovery
-    old_generate_summary = cli.generate_summary
+    old_ldap_enumeration = cli.ldap_enumeration
+    old_smb_enum = cli.smb_enum
+    old_user_spraying = cli.user_spraying
     argv_backup = sys.argv[:]
-    summary_calls = []
+    calls = []
+    exit_code = None
 
     cli.check_dependencies = lambda: None
     cli.check_host_nmap = lambda _target: True
-    cli.domain_discovery = lambda _target: (None, None, False)
-    cli.generate_summary = lambda *args, **kwargs: summary_calls.append((args, kwargs))
-    sys.argv = ["ade", "-r", "10.10.10.10", "--modules", "discovery,summary"]
+    cli.domain_discovery = lambda _target: calls.append("discovery") or (None, None, False)
+    cli.ldap_enumeration = lambda *_args, **_kwargs: calls.append("ldap") or False
+    cli.smb_enum = lambda *_args, **_kwargs: calls.append("smb") or True
+    cli.user_spraying = lambda *_args, **_kwargs: calls.append("asrep") or True
+    sys.argv = [
+        "ade",
+        "-r", "10.10.10.10",
+        "--modules", "discovery,ldap,smb,asrep",
+    ]
 
     try:
         try:
             cli.main()
         except SystemExit as exc:
-            assert exc.code == 1
-        else:
-            raise AssertionError("Discovery failure must exit nonzero")
+            exit_code = exc.code
     finally:
         cli.check_dependencies = old_check_dependencies
         cli.check_host_nmap = old_check_host_nmap
         cli.domain_discovery = old_domain_discovery
-        cli.generate_summary = old_generate_summary
+        cli.ldap_enumeration = old_ldap_enumeration
+        cli.smb_enum = old_smb_enum
+        cli.user_spraying = old_user_spraying
         sys.argv = argv_backup
 
-    assert len(summary_calls) == 1
-    assert "discovery" in summary_calls[0][1]["failure"].lower()
+    assert exit_code is None, f"Anonymous fallback exited with code {exit_code}"
+    assert calls == ["discovery", "ldap", "smb", "asrep"]
 
 
 def test_module_functions_report_command_failures():
@@ -3289,7 +3298,7 @@ def run_all_tests():
         test_bloodhound_returns_failure_after_exhausted_retries,
         test_main_propagates_bloodhound_failure,
         test_remaining_modules_and_summary_report_failures,
-        test_main_propagates_discovery_failure,
+        test_main_continues_anonymous_modules_after_discovery_failure,
         test_module_functions_report_command_failures,
         test_main_propagates_bloodyad_failure,
         test_certipy_writes_persistent_text_and_json_artifacts,

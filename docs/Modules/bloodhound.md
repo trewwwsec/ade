@@ -7,7 +7,7 @@ tags: [ade, module, bloodhound, collection]
 > **Order:** 7 of 14  
 > **Auth:** authenticated  
 > **Prerequisites:** domain, fqdn, credentials  
-> **Tools:** bloodhound-ce-python
+> **Tools:** bloodhound-ce-python, bloodyAD
 
 Collects Active Directory data for BloodHound CE analysis.
 
@@ -15,7 +15,8 @@ Collects Active Directory data for BloodHound CE analysis.
 
 1. Runs `bloodhound-ce-python` with `-c all --zip`
 2. Retries once on failure (5-second delay)
-3. Outputs a ZIP file into the output directory
+3. Falls back to `bloodyAD get bloodhound` if both attempts fail
+4. Accepts success only when the command produces a fresh, valid ZIP archive
 
 ```bash
 bloodhound-ce-python -d CORP.LOCAL -u user -p pass -dc dc01.corp.local \
@@ -32,9 +33,10 @@ bloodhound-ce-python -d CORP.LOCAL -u user -p pass -dc dc01.corp.local \
 
 ## Retry Logic
 
-- Attempt 1: normal run
-- Attempt 2: retry after 5-second delay
-- If both fail: prints `[!!!] BLOODHOUND FAILURE DETECTED`
+- Attempt 1: normal `bloodhound-ce-python` run
+- Attempt 2: retry after a 5-second delay
+- Fallback: `bloodyAD get bloodhound`
+- If all collectors fail or produce no valid ZIP: reports both methods failed
 
 ## Import
 
