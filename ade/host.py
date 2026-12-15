@@ -3,6 +3,7 @@
 Host checking and /etc/hosts management for ADE.
 """
 
+import hashlib
 import ipaddress
 import subprocess
 import re
@@ -193,6 +194,49 @@ def _updated_hosts_content(lines: list[str], ip: str, fqdn: str, domain: str) ->
     return "".join(updated), True
 
 
+_PRIVILEGED_HOSTS_UPDATE = r"""
+import fcntl
+import hashlib
+import os
+import stat
+import sys
+import tempfile
+
+path, expected = sys.argv[1:3]
+lock_fd = os.open(path + ".ade.lock", os.O_RDWR | os.O_CREAT, 0o600)
+with os.fdopen(lock_fd, "r+b") as lock_file:
+    fcntl.flock(lock_file, fcntl.LOCK_EX)
+    metadata = os.stat(path, follow_symlinks=False)
+    if not stat.S_ISREG(metadata.st_mode):
+        raise SystemExit(74)
+    with open(path, "rb") as current_file:
+        current = current_file.read()
+    if hashlib.sha256(current).hexdigest() != expected:
+        raise SystemExit(75)
+
+    replacement = sys.stdin.buffer.read()
+    fd, temporary = tempfile.mkstemp(prefix=".ade-hosts-", dir=os.path.dirname(path))
+    try:
+        os.fchmod(fd, stat.S_IMODE(metadata.st_mode))
+        os.fchown(fd, metadata.st_uid, metadata.st_gid)
+        with os.fdopen(fd, "wb") as output:
+            output.write(replacement)
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(temporary, path)
+        directory_fd = os.open(os.path.dirname(path), os.O_RDONLY)
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+    finally:
+        try:
+            os.unlink(temporary)
+        except FileNotFoundError:
+            pass
+"""
+
+
 def ensure_hosts_entry(ip: str, fqdn: str, domain: str) -> bool:
     """
     Ensure /etc/hosts maps domain and FQDN to the correct IP.
@@ -220,7 +264,8 @@ def ensure_hosts_entry(ip: str, fqdn: str, domain: str) -> bool:
 
     try:
         with open(hosts_path, "r", encoding="utf-8") as fh:
-            lines = fh.readlines()
+            original_content = fh.read()
+            lines = original_content.splitlines(keepends=True)
     except Exception as e:
         print_status(f"[!] Unable to read {hosts_path}: {e}")
         return False
@@ -235,14 +280,22 @@ def ensure_hosts_entry(ip: str, fqdn: str, domain: str) -> bool:
         return False
 
     try:
+        expected_digest = hashlib.sha256(original_content.encode("utf-8")).hexdigest()
         subprocess.run(
-            ["sudo", "tee", hosts_path],
+            [
+                "sudo",
+                "python3",
+                "-c",
+                _PRIVILEGED_HOSTS_UPDATE,
+                hosts_path,
+                expected_digest,
+            ],
             input=new_content,
             text=True,
             capture_output=True,
             check=True,
         )
-        print_status(f"[+] Updated /etc/hosts entry: {ip} {fqdn} {domain}")
+        print_status(f"[+] Atomically updated /etc/hosts entry: {ip} {fqdn} {domain}")
     except Exception as e:
         print_status(f"[!] Failed to update {hosts_path}: {e}")
         run_command("cat /etc/hosts", "Current /etc/hosts contents", is_shell_command=True)

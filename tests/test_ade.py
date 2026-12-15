@@ -2253,11 +2253,37 @@ def test_hosts_update_preserves_unrelated_hosts_and_aliases():
                     "10.0.0.9", "dc01.corp.local", "corp.local"
                 )
 
-    assert not any(args[:2] == ["sudo", "sed"] for args, _kwargs in calls)
-    write = next(kwargs["input"] for args, kwargs in calls if args[:2] == ["sudo", "tee"])
+    command, kwargs = next(
+        (args, kwargs)
+        for args, kwargs in calls
+        if args[:3] == ["sudo", "python3", "-c"]
+    )
+    write = kwargs["input"]
+    import hashlib
+    assert command[-1] == hashlib.sha256(hosts.encode("utf-8")).hexdigest()
     assert "10.0.0.2 dc02.corp.local" in write
     assert "keep-alias" in write
     assert "10.0.0.9 dc01.corp.local corp.local" in write
+
+
+def test_hosts_update_reports_stale_concurrent_snapshot():
+    """A stale hosts snapshot aborts instead of overwriting another writer."""
+    from ade import host
+    import subprocess as subprocess_module
+    from unittest.mock import mock_open, patch
+
+    with patch(
+        "builtins.open",
+        mock_open(read_data="127.0.0.1 localhost\n"),
+    ):
+        with patch.object(
+            host.subprocess,
+            "run",
+            side_effect=subprocess_module.CalledProcessError(75, "stale"),
+        ):
+            assert host.ensure_hosts_entry(
+                "10.0.0.9", "dc01.corp.local", "corp.local"
+            ) is False
 
 
 def test_hosts_update_rejects_untrusted_mapping_values():
@@ -3038,6 +3064,7 @@ def run_all_tests():
         test_certipy_writes_persistent_text_and_json_artifacts,
         test_bloodyad_persists_complete_writable_object_records,
         test_hosts_update_preserves_unrelated_hosts_and_aliases,
+        test_hosts_update_reports_stale_concurrent_snapshot,
         test_hosts_update_rejects_untrusted_mapping_values,
         test_timeout_partial_byte_streams_are_normalized_to_text,
         test_smb_signing_uses_standard_banner_semantics,
