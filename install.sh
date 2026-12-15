@@ -54,8 +54,15 @@ echo ""
 configure_pipx_path() {
     pipx ensurepath &>/dev/null || true
     user_base=$(python3 -m site --user-base 2>/dev/null)
+    pipx_bin_dir="${PIPX_BIN_DIR:-}"
+    if [ -z "$pipx_bin_dir" ] && command -v pipx &>/dev/null; then
+        pipx_bin_dir=$(pipx environment --value PIPX_BIN_DIR 2>/dev/null)
+    fi
+    pipx_bin_dir="${pipx_bin_dir:-$HOME/.local/bin}"
     if [ -n "$user_base" ]; then
-        export PATH="$user_base/bin:$HOME/.local/bin:$PATH"
+        export PATH="$pipx_bin_dir:$user_base/bin:$HOME/.local/bin:$PATH"
+    else
+        export PATH="$pipx_bin_dir:$HOME/.local/bin:$PATH"
     fi
 }
 

@@ -1588,6 +1588,7 @@ def test_wait_for_host_times_out():
 
     old_check_host_nmap = host.check_host_nmap
     old_time = host.time.time
+    old_sleep = host.time.sleep
     calls = [0]
 
     # Simulate a clock that advances by 20s every check, exceeding a 50s budget after 3 checks.
@@ -1613,6 +1614,7 @@ def test_wait_for_host_times_out():
     finally:
         host.check_host_nmap = old_check_host_nmap
         host.time.time = old_time
+        host.time.sleep = old_sleep
 
     print("✓ wait_for_host() stops once the time budget is exhausted")
 
@@ -2712,6 +2714,12 @@ def test_installer_configures_existing_pipx_application_path():
         root = Path(tmpdir)
         bin_dir = root / "bin"
         bin_dir.mkdir()
+        custom_bin = root / "custom-pipx-bin"
+        custom_bin.mkdir()
+        custom_tool = custom_bin / "custom-tool"
+        custom_tool.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        custom_tool.chmod(0o755)
+        custom_marker = root / "custom-bin-exposed"
         marker = root / "ensurepath-called"
 
         python3 = bin_dir / "python3"
@@ -2731,6 +2739,7 @@ def test_installer_configures_existing_pipx_application_path():
             "#!/bin/sh\n"
             "if [ \"$1\" = \"ensurepath\" ]; then : > \"$PIPX_MARKER\"; exit 0; fi\n"
             "if [ \"$1\" = \"list\" ]; then\n"
+            "  if command -v custom-tool >/dev/null 2>&1; then : > \"$PIPX_CUSTOM_MARKER\"; fi\n"
             "  for package in netexec certipy-ad bloodyad impacket bloodhound-ce ade; do\n"
             "    printf 'package %s\\n' \"$package\"\n"
             "  done\n"
@@ -2751,6 +2760,8 @@ def test_installer_configures_existing_pipx_application_path():
         env["PATH"] = str(bin_dir)
         env["FAKE_USER_BASE"] = str(root / "user-base")
         env["PIPX_MARKER"] = str(marker)
+        env["PIPX_BIN_DIR"] = str(custom_bin)
+        env["PIPX_CUSTOM_MARKER"] = str(custom_marker)
         result = subprocess_module.run(
             ["/bin/bash", "install.sh"],
             cwd=project_root,
@@ -2761,9 +2772,11 @@ def test_installer_configures_existing_pipx_application_path():
             timeout=30,
         )
         ensurepath_called = marker.exists()
+        custom_bin_exposed = custom_marker.exists()
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert ensurepath_called
+    assert custom_bin_exposed
 
 
 def test_installer_configures_existing_uv_tool_path():
